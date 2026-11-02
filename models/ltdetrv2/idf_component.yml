@@ -1,0 +1,8 @@
+version: "0.1.0"
+license: "MIT"
+description: LTDETRv2-S object detection model (quantized ESP-DL graph) plus model-private decoder operators.
+url: https://github.com/espressif/esp-dl
+dependencies:
+  espressif/esp-dl:
+    version: "~3.3.14"
+    override_path: "../../esp-dl"

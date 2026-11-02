@@ -33,6 +33,11 @@ public:
      * functions at runtime. By associating the module type name with the creator function, the system can flexibly
      * create instances of various modules.
      *
+     * Model-private ops (e.g. LTDETRv2) should call ``register_dl_modules()``
+     * first, then ``register_module()``. ``register_dl_modules()`` is gated by
+     * ``m_core_registered``, not ``creators.empty()``, so a prior private
+     * registration cannot skip the core Conv/Add table.
+     *
      * @param op_type The module type name, used as the key in the map
      * @param creator The module creator function, used to create modules of a specific type
      */
@@ -88,6 +93,7 @@ public:
             std::map<std::string, Creator> temp;
             creators.swap(temp);
         }
+        m_core_registered = false;
     }
 
 private:
@@ -96,6 +102,7 @@ private:
     ModuleCreator(const ModuleCreator &) = delete;
     ModuleCreator &operator=(const ModuleCreator &) = delete;
     std::map<std::string, Creator> creators;
+    bool m_core_registered = false;
 };
 
 } // namespace module

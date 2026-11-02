@@ -1,0 +1,54 @@
+menu "models: ltdetrv2"
+    config FLASH_LTDETRV2_S_640
+        bool "flash ltdetrv2_s_640"
+        depends on !LTDETRV2_MODEL_IN_SDCARD
+        default y
+    config FLASH_LTDETRV2_S_512
+        bool "flash ltdetrv2_s_512"
+        depends on !LTDETRV2_MODEL_IN_SDCARD
+        default n
+
+    choice
+        prompt "default model"
+        default LTDETRV2_S_640
+        help
+            default ltdetrv2 model
+        config LTDETRV2_S_640
+            bool "ltdetrv2_s_640"
+            depends on LTDETRV2_MODEL_IN_SDCARD || FLASH_LTDETRV2_S_640
+        config LTDETRV2_S_512
+            bool "ltdetrv2_s_512"
+            depends on LTDETRV2_MODEL_IN_SDCARD || FLASH_LTDETRV2_S_512
+    endchoice
+
+    config DEFAULT_LTDETRV2_MODEL
+        int
+        default 0 if LTDETRV2_S_640
+        default 1 if LTDETRV2_S_512
+
+    choice
+        prompt "model location"
+        default LTDETRV2_MODEL_IN_SDCARD
+        help
+            ltdetrv2 model location
+        config LTDETRV2_MODEL_IN_FLASH_RODATA
+            bool "flash_rodata"
+        config LTDETRV2_MODEL_IN_FLASH_PARTITION
+            bool "flash_partition"
+        config LTDETRV2_MODEL_IN_SDCARD
+            bool "sdcard"
+    endchoice
+
+    config LTDETRV2_MODEL_LOCATION
+        int
+        default 0 if LTDETRV2_MODEL_IN_FLASH_RODATA
+        default 1 if LTDETRV2_MODEL_IN_FLASH_PARTITION
+        default 2 if LTDETRV2_MODEL_IN_SDCARD
+
+    config LTDETRV2_MODEL_SDCARD_DIR
+        string "ltdetrv2 model sdcard dir"
+        default "models/p4"
+        depends on LTDETRV2_MODEL_IN_SDCARD
+        help
+            Directory of models relative to sdcard mount point.
+endmenu

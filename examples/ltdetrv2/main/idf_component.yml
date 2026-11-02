@@ -1,0 +1,9 @@
+## IDF Component Manager Manifest File
+dependencies:
+  espressif/ltdetrv2:
+    version: "*"
+    override_path: "../../../models/ltdetrv2"
+  espressif/esp32_p4_function_ev_board_noglib:
+    version: "*"
+    rules:
+     - if: "target == esp32p4"

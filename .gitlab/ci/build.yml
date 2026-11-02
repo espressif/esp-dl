@@ -321,6 +321,17 @@ build_example_speaker_verification:
   variables:
     EXAMPLE_DIR: examples/speaker_verification
 
+build_example_ltdetrv2:
+  extends:
+    - .build_examples_template
+    - .rules:build:example_ltdetrv2
+  parallel:
+    matrix:
+      - IMAGE: [espressif/idf:release-v6.0, espressif/idf:release-v5.5]
+        TARGET: [esp32p4]
+  variables:
+    EXAMPLE_DIR: examples/ltdetrv2
+
 build_example_person_reid:
   extends:
     - .build_examples_template
