@@ -4416,7 +4416,7 @@
         stash_type = 0
         export_name_prefix = "layernorm_decoder_q2_d256"
 
-# -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
     # RotaryEmbedding — ESP-DL vision subset of ONNX opset 23.
     # Shape convention:
     #   input_shape = [X_shape, cos_cache_shape, sin_cache_shape]

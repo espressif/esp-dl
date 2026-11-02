@@ -30,12 +30,12 @@ class LayerNormalization : public Module {
 private:
     int m_axis; /*!< axis to normalize, default is -1 */
 
-    // inv_std is 1 / sqrt_newton(var * input_scale^2 + epsilon), and
-    // dl::math::sqrt_newton stops on an absolute step of 1e-5, so it cannot
-    // resolve a root below ~7.6e-6. Epsilon floors that argument: 1e-7 still
-    // holds 6e-5 relative error, 1e-8 reaches 0.3%, and a BERT-style 1e-12
-    // leaves inv_std 7.7x too small. The ONNX default 1e-5 is safe; going far
-    // below it needs a relative stop condition in sqrt_newton first.
+    // The float kernel's inv_std is 1 / sqrt_newton(var + epsilon). That
+    // iteration stops on an absolute step of 1e-5, so it cannot resolve a
+    // root below ~7.6e-6. Epsilon floors that argument: 1e-7 still holds
+    // 6e-5 relative error, 1e-8 reaches 0.3%, and a BERT-style 1e-12 leaves
+    // inv_std 7.7x too small. The quantized kernel calls fast_inv_sqrt, which
+    // is 1/sqrtf while DL_FAST_MATH is 0.
     float m_epsilon; /*!< small value to avoid division by zero, default is 1e-5 */
 
     // Accepted and ignored: stash_type asks for a wider accumulation dtype,
@@ -398,6 +398,28 @@ private:
         }
     }
 
+    // Empty asm materializes the float so -ffast-math cannot contract the
+    // surrounding mul and add into fmadd. The f constraint names an FP
+    // register, and the targets without one are soft-float RISC-V
+    // (ESP32-C2/C3/C5/C6) and ESP32-S2. A general constraint still completes
+    // the multiply before the next add.
+    static inline float ln_pin_float(float value)
+    {
+#if (defined(__riscv) && !defined(__riscv_flen)) || (defined(__xtensa__) && !__XCHAL_HAVE_FP)
+        asm volatile("" : "+g"(value));
+#else
+        asm volatile("" : "+f"(value));
+#endif
+        return value;
+    }
+
+    // -ffast-math reassociates (x - mean) * g * norm_a, and it also contracts
+    // centered * norm_a + norm_b into fmadd. Either rewrite moves an exact
+    // halfway value by one ulp, so round-to-nearest-even stores the other
+    // code. Pinning each product keeps the written multiply, then a separate
+    // add.
+    static inline float ln_ordered_mul(float a, float b) { return ln_pin_float(a * b); }
+
     /**
      * @brief Quantized LayerNormalization kernel.
      */
@@ -426,7 +448,8 @@ private:
 
             const float mean_q = static_cast<float>(sum_val) * inv_n;
             if (mean_ptr) {
-                tool::truncate(mean_ptr[i], tool::round(mean_q * t.mean_output_scale * t.input_scale));
+                const float mean_scaled = ln_ordered_mul(ln_ordered_mul(mean_q, t.mean_output_scale), t.input_scale);
+                tool::truncate(mean_ptr[i], tool::round(mean_scaled));
             }
 
             // Subtract the two moments in the integer domain. Rows with a
@@ -443,15 +466,22 @@ private:
             if (var_q < 0.0f) {
                 var_q = 0.0f;
             }
-            const float inv_std = 1.0f / dl::math::sqrt_newton(var_q * is2 + t.epsilon);
+            // var_q * input_scale^2 and the add of epsilon each round once, so
+            // the sqrt argument matches that order instead of an fmadd.
+            const float var_scaled = ln_ordered_mul(var_q, is2);
+            const float arg = ln_pin_float(var_scaled + t.epsilon);
+            const float inv_std = dl::math::fast_inv_sqrt(arg);
             if (inv_ptr) {
-                tool::truncate(inv_ptr[i], tool::round(inv_std * t.inv_std_output_scale));
+                tool::truncate(inv_ptr[i], tool::round(ln_ordered_mul(inv_std, t.inv_std_output_scale)));
             }
 
             const float g = inv_std * t.input_scale;
             for (int j = 0; j < n; j++) {
-                const float centered = (static_cast<float>(x_slice[j]) - mean_q) * g;
-                tool::truncate(y_slice[j], tool::round(centered * t.norm_a[j] + t.norm_b[j]));
+                const float centered = ln_ordered_mul(static_cast<float>(x_slice[j]) - mean_q, g);
+                const float scaled = ln_ordered_mul(centered, t.norm_a[j]);
+                // Pin the sum before rounding. round_half_up is floor(x + 0.5f),
+                // and -ffast-math otherwise reassociates that add ahead of norm_b.
+                tool::truncate(y_slice[j], tool::round(ln_pin_float(scaled + t.norm_b[j])));
             }
         }
     }
