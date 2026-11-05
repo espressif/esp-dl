@@ -413,11 +413,13 @@ private:
         return value;
     }
 
-    // -ffast-math reassociates (x - mean) * g * norm_a, and it also contracts
-    // centered * norm_a + norm_b into fmadd. Either rewrite moves an exact
-    // halfway value by one ulp, so round-to-nearest-even stores the other
-    // code. Pinning each product keeps the written multiply, then a separate
-    // add.
+    // Keep the written multiply, then a separate add. On the Y path the factors
+    // are not powers of two, so reassociation or an fmadd moves a halfway value
+    // by one ulp and the rounded code flips, whether the target rounds ties to
+    // even or half up. Mean, the sqrt argument, and InvStdDev multiply by
+    // DL_SCALE / DL_RESCALE. Those are powers of two, so the product is exact
+    // when it does not overflow or underflow and the pin does not change the
+    // value; it only stops a later rewrite of the same expression.
     static inline float ln_ordered_mul(float a, float b) { return ln_pin_float(a * b); }
 
     /**
@@ -468,6 +470,8 @@ private:
             }
             // var_q * input_scale^2 and the add of epsilon each round once, so
             // the sqrt argument matches that order instead of an fmadd.
+            // input_scale^2 is a power of two, as are the Mean and InvStdDev
+            // scales, so this pin does not change the value.
             const float var_scaled = ln_ordered_mul(var_q, is2);
             const float arg = ln_pin_float(var_scaled + t.epsilon);
             const float inv_std = dl::math::fast_inv_sqrt(arg);
@@ -479,8 +483,9 @@ private:
             for (int j = 0; j < n; j++) {
                 const float centered = ln_ordered_mul(static_cast<float>(x_slice[j]) - mean_q, g);
                 const float scaled = ln_ordered_mul(centered, t.norm_a[j]);
-                // Pin the sum before rounding. round_half_up is floor(x + 0.5f),
-                // and -ffast-math otherwise reassociates that add ahead of norm_b.
+                // Pin the sum before rounding so the rounded code matches that order.
+                // Half-up targets add 0.5f inside the round; without the pin,
+                // -ffast-math can apply that add before norm_b.
                 tool::truncate(y_slice[j], tool::round(ln_pin_float(scaled + t.norm_b[j])));
             }
         }
