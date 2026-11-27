@@ -122,31 +122,64 @@ void Conv::operator()(
     TensorBase *input, TensorBase *filter, TensorBase *bias, TensorBase *output, runtime_mode_t mode) const
 {
     MacShiftOwner mac_shift_owner;
-#if CONFIG_FREERTOS_NUMBER_OF_CORES == 1
-    (void)mode;
     ConvArgs args = {};
     if (!fill_args(args, mac_shift_owner, input, filter, bias, output)) {
         return;
     }
     dual_core_task_t fn = conv_select_kernel(args);
-    if (fn) {
-        fn(&args);
-    }
-#else
-    ConvArgs args[2] = {};
-    if (!fill_args(args[0], mac_shift_owner, input, filter, bias, output)) {
+    if (!fn) {
         return;
     }
-    dual_core_task_t fn = conv_select_kernel(args[0]);
-    if (fn) {
-        const int n = split_args(args, mode);
-        if (n == 1) {
-            fn(&args[0]);
-        } else {
-            forward_dual_core(fn, &args[0], &args[1]);
-        }
+#if CONFIG_FREERTOS_NUMBER_OF_CORES == 1
+    (void)mode;
+    fn(&args);
+#else
+    if (!try_dispatch_dual_core(fn, args, mode)) {
+        fn(&args);
     }
 #endif
+}
+
+static bool infer_conv_quant_type(const TensorBase *input,
+                                  const TensorBase *filter,
+                                  const TensorBase *bias,
+                                  const TensorBase *output,
+                                  quant_type_t *qt_out)
+{
+    if (!input || !filter || !output) {
+        ESP_LOGE("Conv", "Null tensor input/filter/output");
+        return false;
+    }
+
+    quant_type_t qt = QUANT_TYPE_NONE;
+    dtype_t expected_bias = DATA_TYPE_INT64;
+    if (input->dtype == DATA_TYPE_INT8 && filter->dtype == DATA_TYPE_INT8 && output->dtype == DATA_TYPE_INT8) {
+        qt = QUANT_TYPE_SYMM_8BIT;
+        expected_bias = DATA_TYPE_INT32;
+    } else if (input->dtype == DATA_TYPE_INT16 && filter->dtype == DATA_TYPE_INT16 &&
+               output->dtype == DATA_TYPE_INT16) {
+        qt = QUANT_TYPE_SYMM_16BIT;
+    } else if (input->dtype == DATA_TYPE_INT16 && filter->dtype == DATA_TYPE_INT8 && output->dtype == DATA_TYPE_INT16) {
+        qt = QUANT_TYPE_SYMM_W8A16;
+    } else {
+        ESP_LOGE("Conv",
+                 "Unsupported tensor dtypes (in=%d, filter=%d, out=%d)",
+                 static_cast<int>(input->dtype),
+                 static_cast<int>(filter->dtype),
+                 static_cast<int>(output->dtype));
+        return false;
+    }
+
+    if (bias && bias->dtype != expected_bias) {
+        ESP_LOGE("Conv",
+                 "Unsupported bias dtype %d (expected %d)",
+                 static_cast<int>(bias->dtype),
+                 static_cast<int>(expected_bias));
+        return false;
+    }
+
+    *qt_out = qt;
+    return true;
 }
 
 bool Conv::fill_args(ConvArgs &args,
@@ -162,14 +195,18 @@ bool Conv::fill_args(ConvArgs &args,
         return false;
     }
 
-    const int act_bytes = conv_feature_bytes(m_quant_type);
-    const int filter_bytes = conv_filter_bytes(m_quant_type);
-    args = {};
+    quant_type_t quant_type = QUANT_TYPE_NONE;
+    if (!infer_conv_quant_type(input, filter, bias, output, &quant_type)) {
+        return false;
+    }
+
+    const int act_bytes = conv_feature_bytes(quant_type);
+    const int filter_bytes = conv_filter_bytes(quant_type);
     args.input_element = input->get_element_ptr();
     args.output_element = output->get_element_ptr();
     args.filter_element = filter->get_element_ptr();
     args.is_depthwise = (m_group > 1);
-    args.quant_type = m_quant_type;
+    args.quant_type = quant_type;
 
     if (input->shape.size() == 3) {
         if (m_pads.size() < 2 || m_strides.size() < 1 || m_dilations.size() < 1) {
@@ -198,7 +235,11 @@ bool Conv::fill_args(ConvArgs &args,
             args.filter_y_offset = 0;
             args.filter_c = filter->shape[1];
         } else {
+#if CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST
             args.filter_y_offset = 16;
+#else
+            args.filter_y_offset = 0;
+#endif
             args.filter_c = filter->shape[2];
         }
         args.padding_h_head = 0;
@@ -302,6 +343,7 @@ bool Conv::fill_args(ConvArgs &args,
         }
 #endif
     } else {
+        args.mac_shift_ptr = nullptr;
         args.mac_shift = output->exponent - filter->exponent - input->exponent;
 #if CONFIG_PIE_V1_BOOST
         if (args.mac_shift < 0) {
@@ -314,11 +356,14 @@ bool Conv::fill_args(ConvArgs &args,
     args.bias_element = bias ? bias->get_element_ptr() : nullptr;
     args.activation_type = m_activation;
 
-    const int u = 16 / act_bytes;
-    const int n_div_x = args.output_channel / u;
-    const int n_remainder = args.output_channel % u;
-    args.c_div_x_1 = args.input_channel / u - 1;
-    args.c_remainder = (args.input_channel % u) * act_bytes;
+    // act_bytes is 1 (int8) or 2 (int16) -> VLEN u is 16 (1<<4) or 8 (1<<3).
+    const int u_shift = (act_bytes == 1) ? 4 : 3;
+    const int u = 1 << u_shift;
+    const int u_mask = u - 1;
+    const int n_div_x = args.output_channel >> u_shift;
+    const int n_remainder = args.output_channel & u_mask;
+    args.c_div_x_1 = (args.input_channel >> u_shift) - 1;
+    args.c_remainder = (args.input_channel & u_mask) * act_bytes;
 
     args.filter_y_offset_unaligned = 0;
     args.filter_n_offset_unaligned = 0;
@@ -358,49 +403,60 @@ bool Conv::fill_args(ConvArgs &args,
 }
 
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-int Conv::split_args(ConvArgs args[2], runtime_mode_t mode)
+static __attribute__((noinline)) void split_and_dispatch_dual_core(dual_core_task_t fn,
+                                                                   const ConvArgs &src,
+                                                                   bool can_h,
+                                                                   bool can_w)
 {
-    if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
-        return 1;
-    }
-
-    ConvArgs &t0 = args[0];
-    if (t0.output_height < 1 || t0.output_width < 1) {
-        return 1;
-    }
-
-    const bool can_h = t0.output_height >= 2 && (t0.output_height / 2) * t0.output_width >= 2;
-    const bool can_w = t0.output_width >= 4;
-    if (!can_h && !can_w) {
-        return 1;
-    }
-
-    if (conv_macs(t0) < conv_dual_core_minimum_macs(t0)) {
-        return 1;
-    }
-
     bool use_width = !can_h;
     if (can_h && can_w) {
         // Prefer height split for contiguous row writes unless width split yields
         // a meaningfully better worst-core load balance (>5%, e.g., odd small H with wide W).
-        const int64_t h_big = (t0.output_height + 1) / 2;
-        const int64_t w_big = (t0.output_width + 1) / 2;
-        use_width = (20 * h_big * t0.output_width > 21 * w_big * t0.output_height);
+        const int64_t h_big = (src.output_height + 1) / 2;
+        const int64_t w_big = (src.output_width + 1) / 2;
+        use_width = (20 * h_big * src.output_width > 21 * w_big * src.output_height);
     }
 
-    const int act_bytes = conv_feature_bytes(t0.quant_type);
-    ConvArgs &t1 = args[1];
-    t1 = t0;
+    const int act_bytes = conv_feature_bytes(src.quant_type);
+    ConvArgs tasks[2];
+    ConvArgs &t0 = tasks[0];
+    ConvArgs &t1 = tasks[1];
+    t0 = src;
+    t1 = src;
     if (!use_width) {
-        const int top = (t0.output_height + 1) / 2;
-        set_conv_height_interval(t1, top, t0.output_height - top, act_bytes);
+        const int top = (src.output_height + 1) / 2;
+        set_conv_height_interval(t1, top, src.output_height - top, act_bytes);
         set_conv_height_interval(t0, 0, top, act_bytes);
     } else {
-        const int left = (t0.output_width + 1) / 2;
-        set_conv_width_interval(t1, left, t0.output_width - left, act_bytes);
+        const int left = (src.output_width + 1) / 2;
+        set_conv_width_interval(t1, left, src.output_width - left, act_bytes);
         set_conv_width_interval(t0, 0, left, act_bytes);
     }
-    return 2;
+    forward_dual_core(fn, &t0, &t1);
+}
+
+bool Conv::try_dispatch_dual_core(dual_core_task_t fn, const ConvArgs &src, runtime_mode_t mode)
+{
+    if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
+        return false;
+    }
+
+    if (src.output_height < 1 || src.output_width < 1) {
+        return false;
+    }
+
+    const bool can_h = src.output_height >= 2 && (src.output_height / 2) * src.output_width >= 2;
+    const bool can_w = src.output_width >= 4;
+    if (!can_h && !can_w) {
+        return false;
+    }
+
+    if (mode == RUNTIME_MODE_AUTO && conv_macs(src) < conv_dual_core_minimum_macs(src)) {
+        return false;
+    }
+
+    split_and_dispatch_dual_core(fn, src, can_h, can_w);
+    return true;
 }
 #endif
 

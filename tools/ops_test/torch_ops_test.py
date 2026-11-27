@@ -974,10 +974,37 @@ class LESSOREQUAL_TEST(nn.Module):
             input0 = args[0]
             input1 = self.input1_weight
         else:
-            raise ValueError("Config of MatMul is error.")
+            raise ValueError("Config of LessOrEqual is error.")
 
         output = torch.le(input0, input1)
         return output
+
+
+class AND_TEST(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+
+    def forward(self, input0, input1):
+        return torch.logical_and(input0, input1)
+
+
+class OR_TEST(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+
+    def forward(self, input0, input1):
+        return torch.logical_or(input0, input1)
+
+
+class XOR_TEST(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+
+    def forward(self, input0, input1):
+        return torch.logical_xor(input0, input1)
 
 
 class ELU_TEST(nn.Module):

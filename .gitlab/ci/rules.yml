@@ -183,12 +183,11 @@
   - "esp-dl/spec/**/*"
   - "esp-dl/cmake/**/*"
 
-.patterns-conv_split_host: &patterns-conv_split_host
+.patterns-dual_core_split_host: &patterns-dual_core_split_host
   - "esp-dl/CMakeLists.txt"
   - "esp-dl/dl/dl_define*.hpp"
-  - "esp-dl/dl/base/dl_base.hpp"
-  - "esp-dl/dl/base/dl_base_conv.*"
-  - "esp-dl/dl/base/kernel/dl_conv_*"
+  - "esp-dl/dl/tool/include/dl_tool.hpp"
+  - "esp-dl/dl/base/**/*"
   - "tools/host_test/**/*"
 
 .patterns-strip_select_host: &patterns-strip_select_host
@@ -577,12 +576,12 @@
     - <<: *if-dev-push
       changes: *patterns-docs_md
 
-.rules:pre_check:conv_split_host:
+.rules:pre_check:dual_core_split_host:
   rules:
     - <<: *if-protected
     - <<: *if-label-pre_check
     - <<: *if-dev-push
-      changes: *patterns-conv_split_host
+      changes: *patterns-dual_core_split_host
     - <<: *if-dev-push
       changes: *patterns-gitlab-ci
 

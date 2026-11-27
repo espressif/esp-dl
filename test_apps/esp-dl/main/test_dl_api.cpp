@@ -1,7 +1,7 @@
 #include "dl_model_base.hpp"
 #include "dl_model_context.hpp"
-#include "dl_module_add.hpp"
 #include "dl_module_creator.hpp"
+#include "dl_module_elemwise.hpp"
 #include "dl_module_relu.hpp"
 #include "esp_log.h"
 #include "esp_timer.h"

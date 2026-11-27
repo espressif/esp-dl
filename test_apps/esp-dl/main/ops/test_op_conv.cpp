@@ -1,4 +1,7 @@
 #include "dl_base_conv.hpp"
+#include "dl_module_conv.hpp"
+#include "dl_module_gemm.hpp"
+#include "dl_module_matmul.hpp"
 #include "esp_log.h"
 #include "unity.h"
 #include <cmath>
@@ -153,7 +156,7 @@ static void verify_conv_dual_core_case(const ConvDualCase &s)
     const std::vector<int> dils = s.is_3d ? std::vector<int>{s.dw} : std::vector<int>{s.dh, s.dw};
     const std::vector<int> strs = s.is_3d ? std::vector<int>{s.sw} : std::vector<int>{s.sh, s.sw};
 
-    base::Conv conv(s.activation, pads, dils, strs, s.is_dw ? s.c : 1, s.quant);
+    base::Conv conv(s.activation, pads, dils, strs, s.is_dw ? s.c : 1);
 
     // Pre-fill distinct non-zero sentinels so a silent kernel lookup failure cannot pass.
     std::memset(out_1c, 0x5a, out_bytes);
@@ -1002,7 +1005,7 @@ void verify_conv_oversized_pad_case(const ConvDualCase &s)
     TensorBase t_out_1c(out_shape, out_1c, base_shift, act_dtype, false);
     TensorBase t_out_mc(out_shape, out_mc, base_shift, act_dtype, false);
 
-    base::Conv conv(s.activation, {s.pt, s.pb, s.pl, s.pr}, {s.dh, s.dw}, {s.sh, s.sw}, s.is_dw ? s.c : 1, s.quant);
+    base::Conv conv(s.activation, {s.pt, s.pb, s.pl, s.pr}, {s.dh, s.dw}, {s.sh, s.sw}, s.is_dw ? s.c : 1);
 
     std::memset(out_1c, 0x5a, out_bytes);
     std::memset(out_mc, 0x3c, out_bytes);
@@ -1254,4 +1257,263 @@ TEST_CASE("Test dl base Conv: oversized padding empty windows", "[op][conv]")
     for (const auto &c : kCases) {
         verify_conv_oversized_pad_case(c);
     }
+}
+
+namespace {
+
+__attribute__((noinline)) void verify_conv_negative_guards()
+{
+    TEST_ASSERT_NULL(module::Conv::deserialize(nullptr, "conv"));
+
+    TensorBase in_s8({1, 1, 1, 16}, nullptr, 0, DATA_TYPE_INT8);
+    TensorBase filt_s16({1, 1, 16, 16}, nullptr, 0, DATA_TYPE_INT16);
+    TensorBase filt_s8({1, 1, 16, 16}, nullptr, 0, DATA_TYPE_INT8);
+    TensorBase bias_s64({16}, nullptr, 0, DATA_TYPE_INT64);
+    TensorBase out_s8({1, 1, 1, 16}, nullptr, 0, DATA_TYPE_INT8);
+    const size_t out_bytes = out_s8.get_bytes();
+    std::memset(out_s8.get_element_ptr(), 0x5A, out_bytes);
+
+    base::Conv conv(Linear, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1);
+    // Unsupported (in=INT8, filter=INT16, out=INT8)
+    conv(&in_s8, &filt_s16, nullptr, &out_s8, RUNTIME_MODE_SINGLE_CORE);
+    // S8 Conv with INT64 bias (expects INT32)
+    conv(&in_s8, &filt_s8, &bias_s64, &out_s8, RUNTIME_MODE_SINGLE_CORE);
+
+    const uint8_t *p = static_cast<const uint8_t *>(out_s8.get_element_ptr());
+    for (size_t i = 0; i < out_bytes; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(0x5A, p[i]);
+    }
+}
+
+struct GemmMatMulBuffers {
+    quant_type_t qt;
+    dtype_t act_dtype;
+    dtype_t filt_dtype;
+    dtype_t bias_dtype;
+    int m;
+    int k;
+    int n;
+    int shift;
+    size_t out_bytes;
+    void *in_buf;
+    void *filt_buf;
+    void *bias_buf;
+    void *out_ref;
+    void *out_sc;
+    void *out_mc;
+};
+
+__attribute__((noinline)) void run_gemm_matmul_conv_ref(const GemmMatMulBuffers &b,
+                                                        activation_type_t act,
+                                                        bool with_bias)
+{
+    TensorBase t_in_4d({1, 1, b.m, b.k}, b.in_buf, 0, b.act_dtype, false);
+    TensorBase t_filt_4d({1, 1, b.k, b.n}, b.filt_buf, 0, b.filt_dtype, false);
+    TensorBase t_out_ref_4d({1, 1, b.m, b.n}, b.out_ref, b.shift, b.act_dtype, false);
+    base::Conv ref_conv(act, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1);
+
+    std::memset(b.out_ref, 0x11, b.out_bytes);
+    if (with_bias) {
+        TensorBase t_bias_ref({b.n}, b.bias_buf, 0, b.bias_dtype, true);
+        t_bias_ref.reset_bias_layout(b.qt, false);
+        ref_conv(&t_in_4d, &t_filt_4d, &t_bias_ref, &t_out_ref_4d, RUNTIME_MODE_SINGLE_CORE);
+    } else {
+        ref_conv(&t_in_4d, &t_filt_4d, nullptr, &t_out_ref_4d, RUNTIME_MODE_SINGLE_CORE);
+    }
+}
+
+__attribute__((noinline)) void assert_gemm_matmul_outputs(const GemmMatMulBuffers &b, const char *label)
+{
+    bool untouched = true;
+    const uint8_t *p = static_cast<const uint8_t *>(b.out_sc);
+    for (size_t i = 0; i < b.out_bytes; ++i) {
+        if (p[i] != 0x5a) {
+            untouched = false;
+            break;
+        }
+    }
+    TEST_ASSERT_FALSE_MESSAGE(untouched, label);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(b.out_ref, b.out_sc, b.out_bytes, label);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(b.out_ref, b.out_mc, b.out_bytes, label);
+}
+
+__attribute__((noinline)) void verify_gemm_case(
+    const GemmMatMulBuffers &b, activation_type_t act, bool explicit_qt, bool with_bias, const char *label)
+{
+    run_gemm_matmul_conv_ref(b, act, with_bias);
+    std::memset(b.out_sc, 0x5a, b.out_bytes);
+    std::memset(b.out_mc, 0x3c, b.out_bytes);
+
+    TensorBase t_in_2d({b.m, b.k}, b.in_buf, 0, b.act_dtype, false);
+    TensorBase t_filt_4d({1, 1, b.k, b.n}, b.filt_buf, 0, b.filt_dtype, false);
+    TensorBase t_out({b.m, b.n}, b.out_sc, b.shift, b.act_dtype, false);
+
+    module::Gemm gemm_op(act, label, explicit_qt ? b.qt : QUANT_TYPE_NONE);
+    if (with_bias) {
+        TensorBase t_bias_gemm({b.n}, b.bias_buf, 0, b.bias_dtype, true);
+        gemm_op.run({&t_in_2d, &t_filt_4d, &t_bias_gemm}, {&t_out}, RUNTIME_MODE_SINGLE_CORE);
+        t_out.set_element_ptr(b.out_mc);
+        gemm_op.run({&t_in_2d, &t_filt_4d, &t_bias_gemm}, {&t_out}, RUNTIME_MODE_MULTI_CORE);
+    } else {
+        gemm_op.run({&t_in_2d, &t_filt_4d}, {&t_out}, RUNTIME_MODE_SINGLE_CORE);
+        t_out.set_element_ptr(b.out_mc);
+        gemm_op.run({&t_in_2d, &t_filt_4d}, {&t_out}, RUNTIME_MODE_MULTI_CORE);
+    }
+    assert_gemm_matmul_outputs(b, label);
+    TEST_ASSERT_TRUE((t_in_2d.get_shape() == std::vector<int>{b.m, b.k}));
+    TEST_ASSERT_TRUE((t_out.get_shape() == std::vector<int>{b.m, b.n}));
+}
+
+__attribute__((noinline)) void verify_matmul_case(const GemmMatMulBuffers &b,
+                                                  activation_type_t act,
+                                                  bool explicit_qt,
+                                                  const char *label)
+{
+    run_gemm_matmul_conv_ref(b, act, false);
+    std::memset(b.out_sc, 0x5a, b.out_bytes);
+    std::memset(b.out_mc, 0x3c, b.out_bytes);
+
+    TensorBase t_in_2d({b.m, b.k}, b.in_buf, 0, b.act_dtype, false);
+    TensorBase t_filt_2d({b.k, b.n}, b.filt_buf, 0, b.filt_dtype, false);
+    TensorBase t_out({b.m, b.n}, b.out_sc, b.shift, b.act_dtype, false);
+
+    module::MatMul matmul_op(act, label, explicit_qt ? b.qt : QUANT_TYPE_NONE, false);
+    matmul_op.run({&t_in_2d, &t_filt_2d}, {&t_out}, RUNTIME_MODE_SINGLE_CORE);
+    t_out.set_element_ptr(b.out_mc);
+    matmul_op.run({&t_in_2d, &t_filt_2d}, {&t_out}, RUNTIME_MODE_MULTI_CORE);
+    assert_gemm_matmul_outputs(b, label);
+    TEST_ASSERT_TRUE((t_in_2d.get_shape() == std::vector<int>{b.m, b.k}));
+    TEST_ASSERT_TRUE((t_filt_2d.get_shape() == std::vector<int>{b.k, b.n}));
+    TEST_ASSERT_TRUE((t_out.get_shape() == std::vector<int>{b.m, b.n}));
+}
+
+__attribute__((noinline)) void verify_gemm_matmul_dtype_infer_one(quant_type_t qt)
+{
+    // Unaligned dimensions (K % 16 != 0, N % 16 != 0, N % 8 != 0) with M >= 2 for dual-core width split.
+    constexpr int M = 5;
+    constexpr int K = 19;
+    constexpr int N = 21;
+
+    const dtype_t act_dtype = (qt == QUANT_TYPE_SYMM_8BIT) ? DATA_TYPE_INT8 : DATA_TYPE_INT16;
+    const dtype_t filt_dtype = (qt == QUANT_TYPE_SYMM_16BIT) ? DATA_TYPE_INT16 : DATA_TYPE_INT8;
+    const dtype_t bias_dtype = (qt == QUANT_TYPE_SYMM_8BIT) ? DATA_TYPE_INT32 : DATA_TYPE_INT64;
+    const int act_bytes = (qt == QUANT_TYPE_SYMM_8BIT) ? 1 : 2;
+    const int filt_bytes = (qt == QUANT_TYPE_SYMM_16BIT) ? 2 : 1;
+    const int bias_bytes = (qt == QUANT_TYPE_SYMM_8BIT) ? 4 : 8;
+    const int lanes = 16 / act_bytes;
+    const int oc_pad = ((N + lanes - 1) / lanes) * lanes;
+
+    const size_t in_elems = static_cast<size_t>(M) * K;
+    const size_t filt_elems = static_cast<size_t>(K) * oc_pad;
+    const size_t out_elems = static_cast<size_t>(M) * N;
+    const size_t in_bytes = in_elems * act_bytes;
+    const size_t filt_bytes_total = filt_elems * filt_bytes;
+    const size_t bias_bytes_total = static_cast<size_t>(oc_pad) * bias_bytes;
+    const size_t out_bytes = out_elems * act_bytes;
+
+    auto alloc16 = [](size_t sz) -> void * {
+        const size_t asz = ((sz < 16 ? 16 : sz) + 15) & ~size_t(15);
+        void *p = heap_caps_aligned_alloc(16, asz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#if CONFIG_SPIRAM
+        if (!p) {
+            p = heap_caps_aligned_alloc(16, asz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
+#endif
+        return p;
+    };
+
+    void *in_buf = alloc16(in_bytes);
+    void *filt_buf = alloc16(filt_bytes_total);
+    void *bias_buf = alloc16(bias_bytes_total);
+    void *out_ref = alloc16(out_bytes);
+    void *out_sc = alloc16(out_bytes);
+    void *out_mc = alloc16(out_bytes);
+    TEST_ASSERT_NOT_NULL(in_buf);
+    TEST_ASSERT_NOT_NULL(filt_buf);
+    TEST_ASSERT_NOT_NULL(bias_buf);
+    TEST_ASSERT_NOT_NULL(out_ref);
+    TEST_ASSERT_NOT_NULL(out_sc);
+    TEST_ASSERT_NOT_NULL(out_mc);
+
+    uint32_t rng = 0x2468ace1u ^ static_cast<uint32_t>(qt * 97);
+    auto fill_signed = [&](void *p, size_t elems, int elem_bytes) {
+        if (elem_bytes == 1) {
+            int8_t *b = static_cast<int8_t *>(p);
+            for (size_t i = 0; i < elems; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                b[i] = static_cast<int8_t>(static_cast<int>((rng >> 24) & 0x3fu) - 32);
+            }
+        } else {
+            int16_t *b = static_cast<int16_t *>(p);
+            for (size_t i = 0; i < elems; ++i) {
+                rng = rng * 1664525u + 1013904223u;
+                b[i] = static_cast<int16_t>(static_cast<int>((rng >> 20) & 0x7ffu) - 1024);
+            }
+        }
+    };
+
+    fill_signed(in_buf, in_elems, act_bytes);
+    fill_signed(filt_buf, filt_elems, filt_bytes);
+    std::memset(bias_buf, 0, bias_bytes_total);
+    const int shift = (qt == QUANT_TYPE_SYMM_8BIT) ? 6 : ((qt == QUANT_TYPE_SYMM_W8A16) ? 4 : 9);
+    for (int i = 0; i < N; ++i) {
+        const int64_t bval = static_cast<int64_t>((i % 7) - 3) * (int64_t(1) << shift);
+        if (qt == QUANT_TYPE_SYMM_8BIT) {
+            static_cast<int32_t *>(bias_buf)[i] = static_cast<int32_t>(bval);
+        } else {
+            static_cast<int64_t *>(bias_buf)[i] = bval;
+        }
+    }
+
+    const GemmMatMulBuffers bufs = {qt,
+                                    act_dtype,
+                                    filt_dtype,
+                                    bias_dtype,
+                                    M,
+                                    K,
+                                    N,
+                                    shift,
+                                    out_bytes,
+                                    in_buf,
+                                    filt_buf,
+                                    bias_buf,
+                                    out_ref,
+                                    out_sc,
+                                    out_mc};
+
+    // 1. Gemm with explicit quant_type + bias (ReLU)
+    verify_gemm_case(bufs, ReLU, true, true, "gemm_explicit");
+    // 2. Gemm with default QUANT_TYPE_NONE (inferred from tensor dtypes, no bias, Linear)
+    verify_gemm_case(bufs, Linear, false, false, "gemm_inferred");
+    // 3. MatMul (input1_native_kn = false) with explicit quant_type (ReLU)
+    verify_matmul_case(bufs, ReLU, true, "matmul_explicit");
+    // 4. MatMul (input1_native_kn = false) with default QUANT_TYPE_NONE (inferred, Linear)
+    verify_matmul_case(bufs, Linear, false, "matmul_inferred");
+
+    heap_caps_free(in_buf);
+    heap_caps_free(filt_buf);
+    heap_caps_free(bias_buf);
+    heap_caps_free(out_ref);
+    heap_caps_free(out_sc);
+    heap_caps_free(out_mc);
+}
+
+__attribute__((noinline)) void verify_gemm_matmul_dtype_infer()
+{
+    verify_gemm_matmul_dtype_infer_one(QUANT_TYPE_SYMM_8BIT);
+    verify_gemm_matmul_dtype_infer_one(QUANT_TYPE_SYMM_16BIT);
+    verify_gemm_matmul_dtype_infer_one(QUANT_TYPE_SYMM_W8A16);
+}
+
+} // namespace
+
+TEST_CASE("Test dl Conv: dtype and deserialize guards", "[op][conv]")
+{
+    verify_conv_negative_guards();
+}
+
+TEST_CASE("Test dl module Gemm/MatMul: explicit and inferred quant_type", "[op][conv]")
+{
+    ESP_LOGI(TAG, "Test dl module Gemm/MatMul: explicit and inferred quant_type");
+    verify_gemm_matmul_dtype_infer();
 }

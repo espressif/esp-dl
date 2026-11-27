@@ -192,6 +192,51 @@ void truncate(int64_t &output, T input)
     output = DL_CLIP(input, INT64_MIN, INT64_MAX);
 }
 
+// BEGIN_HOST_TEST_FLOAT_HELPERS
+/**
+ * @brief Bit-cast an IEEE-754 float to uint32_t safely under -ffast-math (-ffinite-math-only).
+ */
+inline uint32_t float_bits(float v)
+{
+#if defined(__has_builtin) && __has_builtin(__builtin_bit_cast)
+    return __builtin_bit_cast(uint32_t, v);
+#else
+    uint32_t u;
+    memcpy(&u, &v, sizeof(u));
+    return u;
+#endif
+}
+
+/**
+ * @brief Round and saturate a float to int8_t or int16_t safely under -ffast-math.
+ *
+ * Inspects IEEE-754 bits directly before calling tool::round() so NaN -> 0,
+ * +/-Inf -> max/min, and large finite floats never trigger float-to-int overflow UB.
+ */
+template <typename T>
+inline T round_and_saturate(float v)
+{
+    static_assert(std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t>,
+                  "round_and_saturate supports int8_t and int16_t");
+    const uint32_t bits = float_bits(v);
+    const uint32_t abs_bits = bits & UINT32_C(0x7fffffff);
+    // Single unsigned bit compare rejects NaN, +/-Inf, and |v| >= 128 (s8) / 32768 (s16)
+    // with zero float compares (crucial on soft-float targets like ESP32-C5).
+    constexpr uint32_t kBoundBits = sizeof(T) == 1 ? UINT32_C(0x43000000) : UINT32_C(0x47000000);
+    if (__builtin_expect(abs_bits >= kBoundBits, 0)) {
+        if (abs_bits > UINT32_C(0x7f800000)) {
+            return 0;
+        }
+        return (bits & UINT32_C(0x80000000)) ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
+    }
+    // |v| < 128 (s8) / 32768 (s16) guarantees round(v) in [min(), max() + 1],
+    // so only the upper endpoint (e.g. 127.6f -> 128) needs clamping.
+    const int32_t r = round(v);
+    constexpr int32_t kMax = std::numeric_limits<T>::max();
+    return static_cast<T>(r > kMax ? kMax : r);
+}
+// END_HOST_TEST_FLOAT_HELPERS
+
 namespace detail {
 
 template <typename T>

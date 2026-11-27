@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: MIT
-"""Host CI gate for --strip kernel selection & Python/C++ key parity across all bases.
+"""Host CI gate for --strip kernel selection & Python/C++ key parity across all select tables.
 
-Dynamically discovers ``tools/host_test/strip_cases/<base>.py`` for every table-driven
-base listed in ``esp-dl/spec/registry.py`` (``ALL_BASES``), runs ``spec/generate.py
---strip`` across every physical ISA compile group (``STRIP_TARGETS``), compiles the real C++
-``<base>_select_kernel`` lookup against the generated ``dl_<base>_select.inc``, and
-verifies 100% non-null hits and Python/C++ packed-key & function-pointer parity.
+Dynamically discovers ``tools/host_test/strip_cases/<name>.py`` for every generated select
+table family listed in ``esp-dl/spec/registry.py`` (``ALL_SELECT_TABLES``), runs
+``spec/generate.py --strip`` across every physical ISA compile group (``STRIP_TARGETS``),
+compiles the real C++ ``<name>_select_kernel`` lookup against the generated
+``dl_<name>_select.inc``, and verifies 100% non-null hits and Python/C++ packed-key &
+function-pointer parity.
 """
 
 from __future__ import annotations
@@ -26,15 +27,15 @@ sys.path.insert(0, str(ESP_DL_DIR))
 from spec import registry  # noqa: E402
 
 
-def _load_verifier(base_name: str):
-    mod_name = f"strip_cases.{base_name}"
+def _load_verifier(table_name: str):
+    mod_name = f"strip_cases.{table_name}"
     try:
         mod = importlib.import_module(mod_name)
     except ModuleNotFoundError as exc:
         if exc.name in (mod_name, "strip_cases"):
             raise RuntimeError(
-                f"Missing strip-select host verifier module tools/host_test/strip_cases/{base_name}.py "
-                f"for base {base_name!r} (registered in spec.registry.ALL_BASES)"
+                f"Missing strip-select host verifier module tools/host_test/strip_cases/{table_name}.py "
+                f"for select table {table_name!r} (registered in spec.registry.ALL_SELECT_TABLES)"
             ) from exc
         raise
     verify_fn = getattr(mod, "verify", None)
@@ -51,21 +52,22 @@ def main() -> int:
         "--base",
         nargs="+",
         default=["all"],
-        choices=["all", *registry.ALL_BASES],
-        help="Table-driven base(s) to verify (default: all)",
+        choices=["all", *registry.ALL_SELECT_TABLES],
+        help="Select table family to verify (default: all)",
     )
     args = ap.parse_args()
 
-    # Always verify that every base in ALL_BASES has a corresponding verifier module.
+    # Always verify that every table family in ALL_SELECT_TABLES has a corresponding verifier module.
     verifiers = {
-        base_name: _load_verifier(base_name) for base_name in registry.ALL_BASES
+        table_name: _load_verifier(table_name)
+        for table_name in registry.ALL_SELECT_TABLES
     }
-    selected = list(registry.ALL_BASES) if "all" in args.base else args.base
+    selected = list(registry.ALL_SELECT_TABLES) if "all" in args.base else args.base
 
     with tempfile.TemporaryDirectory(prefix="espdl_strip_select_") as td:
         tmp = pathlib.Path(td)
-        for base_name in selected:
-            verifiers[base_name](tmp)
+        for table_name in selected:
+            verifiers[table_name](tmp)
     print(f"ALL HOST STRIP SELECT CHECKS PASSED ({', '.join(selected)})")
     return 0
 

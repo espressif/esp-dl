@@ -131,7 +131,7 @@ public:
     /**
      * @brief Run the module, Low-level interface for base layer and multi-core processing
      *
-     * @param args      ArgsType, arithArgsType, resizeArgsType and so on
+     * @param args      ArgsType, ElemwiseArgs, resizeArgsType and so on
      */
     virtual void forward_args(void *args) {};
 
@@ -195,8 +195,8 @@ public:
  * @brief Run the module with dual core and use semaphores to keep tasks in sync
  *
  * @param op            Module instance
- * @param args1         Task1 args: ArgsType, arithArgsType, resizeArgsType and so on
- * @param args2         Task2 args: ArgsType, arithArgsType, resizeArgsType and so on
+ * @param args1         Task1 args: ArgsType, ElemwiseArgs, resizeArgsType and so on
+ * @param args2         Task2 args: ArgsType, ElemwiseArgs, resizeArgsType and so on
  */
 void module_forward_dual_core(Module *op, void *args1, void *args2);
 

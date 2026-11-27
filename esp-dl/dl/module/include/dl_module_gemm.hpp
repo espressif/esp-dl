@@ -38,7 +38,7 @@ public:
      */
     Gemm(activation_type_t activation = Linear, const char *name = nullptr, quant_type_t quant_type = QUANT_TYPE_NONE) :
         Module(name, MODULE_NON_INPLACE, quant_type),
-        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1, quant_type),
+        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1),
         is_bias_reseted(false)
     {
     }

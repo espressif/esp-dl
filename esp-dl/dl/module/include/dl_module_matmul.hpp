@@ -38,7 +38,7 @@ public:
         Module(name, MODULE_NON_INPLACE, quant_type),
         m_activation(activation),
         m_input1_native_kn(input1_native_kn),
-        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1, quant_type)
+        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1)
     {
     }
 
@@ -179,9 +179,16 @@ public:
         const int input0_batch_rank = input0_vector ? 0 : input0_shape.size() - 2;
         const int input1_batch_rank = input1_vector ? 0 : input1_shape.size() - 2;
         const int batch_rank = std::max(input0_batch_rank, input1_batch_rank);
-        std::vector<int> output_batch_shape(batch_rank, 1);
-        std::vector<int> input0_batch_shape(batch_rank, 1);
-        std::vector<int> input1_batch_shape(batch_rank, 1);
+        if (batch_rank > 2) {
+            ESP_LOGE("MatMul",
+                     "Unsupported input rank > 4 in native MatMul (in0_rank=%d, in1_rank=%d).",
+                     static_cast<int>(input0_shape.size()),
+                     static_cast<int>(input1_shape.size()));
+            return;
+        }
+        int output_batch_shape[2] = {1, 1};
+        int input0_batch_shape[2] = {1, 1};
+        int input1_batch_shape[2] = {1, 1};
 
         for (int i = 0; i < input0_batch_rank; ++i) {
             input0_batch_shape[batch_rank - input0_batch_rank + i] = input0_shape[i];
@@ -230,6 +237,240 @@ public:
         }
     }
 
+    __attribute__((noinline)) void forward_as_conv_batched_1d(TensorBase *input0,
+                                                              TensorBase *input1,
+                                                              TensorBase *output,
+                                                              const std::vector<int> &origin_input0_shape,
+                                                              const std::vector<int> &origin_input1_shape,
+                                                              const std::vector<int> &origin_output_shape,
+                                                              runtime_mode_t mode)
+    {
+        const size_t input1_dtype_bytes = input1->get_dtype_bytes();
+        void *input1_element = input1->get_element_ptr();
+        const size_t output_dtype_bytes = output->get_dtype_bytes();
+        void *output_element = output->get_element_ptr();
+
+        int input1_batch_size = 1;
+        for (int i = 0; i < origin_input1_shape.size() - 2; i++) {
+            input1_batch_size *= origin_input1_shape[i];
+        }
+
+        int c = origin_input1_shape[origin_input1_shape.size() - 2];
+        int n = origin_input1_shape.back();
+        int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
+        bool is_align = (c * n % align) == 0;
+        input1->set_shape({input1_batch_size, c, n});
+
+        // input: NHWC
+        input0->set_shape({1, 1, 1, origin_input0_shape.back()});
+        // output: NHWC
+        output->set_shape({input1_batch_size, origin_output_shape.back()});
+
+        TensorBase input1_tmp({1, 1, c, n} /*shape*/,
+                              input1_element /*element*/,
+                              input1->exponent /*exponent*/,
+                              input1->dtype /*dtype*/,
+                              is_align ? false : true /*deep*/,
+                              input1->caps /*caps*/);
+        TensorBase output_tmp({1, 1, 1, origin_output_shape.back()} /*shape*/,
+                              output_element /*element*/,
+                              output->exponent /*exponent*/,
+                              output->dtype /*dtype*/,
+                              false /*deep*/,
+                              output->caps /*caps*/);
+
+        for (int i = 0; i < input1_batch_size; i++) {
+            // filter: HWIO
+            if (!is_align) {
+                input1_tmp.assign({1, 1, c, n} /*shape*/,
+                                  static_cast<char *>(input1_element) +
+                                      input1_dtype_bytes * input1->get_element_index({i, 0, 0}) /*element*/,
+                                  input1->exponent /*exponent*/,
+                                  input1->dtype /*dtype*/);
+            } else {
+                input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
+                                           input1_dtype_bytes * input1->get_element_index({i, 0, 0}));
+            }
+
+            // output: NHWC
+            output_tmp.set_element_ptr(static_cast<char *>(output_element) +
+                                       output_dtype_bytes * output->get_element_index({i, 0}));
+
+            m_conv(input0, &input1_tmp, nullptr, &output_tmp, mode);
+        }
+    }
+
+    __attribute__((noinline)) void forward_as_conv_batched_3d(TensorBase *input0,
+                                                              TensorBase *input1,
+                                                              TensorBase *output,
+                                                              const std::vector<int> &origin_input0_shape,
+                                                              const std::vector<int> &origin_input1_shape,
+                                                              const std::vector<int> &origin_output_shape,
+                                                              runtime_mode_t mode)
+    {
+        const size_t input0_dtype_bytes = input0->get_dtype_bytes();
+        void *input0_element = input0->get_element_ptr();
+        const size_t input1_dtype_bytes = input1->get_dtype_bytes();
+        void *input1_element = input1->get_element_ptr();
+        const size_t output_dtype_bytes = output->get_dtype_bytes();
+        void *output_element = output->get_element_ptr();
+
+        int input0_batch = origin_input0_shape.size() == 2 ? 1 : origin_input0_shape[0];
+        int input1_batch = origin_input1_shape.size() == 2 ? 1 : origin_input1_shape[0];
+
+        int c = origin_input1_shape[origin_input1_shape.size() - 2];
+        int n = origin_input1_shape.back();
+        int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
+        bool is_align = (c * n % align) == 0;
+        input0->set_shape(
+            {input0_batch, origin_input0_shape[origin_input0_shape.size() - 2], origin_input0_shape.back()});
+        input1->set_shape({input1_batch, c, n});
+        int max_batch = std::max(input0_batch, input1_batch);
+
+        TensorBase input0_tmp(
+            {1, 1, origin_input0_shape[origin_input0_shape.size() - 2], origin_input0_shape.back()} /*shape*/,
+            input0_element /*element*/,
+            input0->exponent /*exponent*/,
+            input0->dtype /*dtype*/,
+            false /*deep*/,
+            input0->caps /*caps*/);
+        TensorBase input1_tmp({1, 1, c, n} /*shape*/,
+                              input1_element /*element*/,
+                              input1->exponent /*exponent*/,
+                              input1->dtype /*dtype*/,
+                              is_align ? false : true /*deep*/,
+                              input1->caps /*caps*/);
+        TensorBase output_tmp(
+            {1, 1, origin_output_shape[origin_output_shape.size() - 2], origin_output_shape.back()} /*shape*/,
+            output_element /*element*/,
+            output->exponent /*exponent*/,
+            output->dtype /*dtype*/,
+            false /*deep*/,
+            output->caps /*caps*/);
+
+        for (int i = 0; i < max_batch; i++) {
+            // input: NHWC
+            int input0_i = input0_batch == 1 ? 0 : i;
+            input0_tmp.set_element_ptr(static_cast<char *>(input0_element) +
+                                       input0_dtype_bytes * input0->get_element_index({input0_i, 0, 0}));
+
+            // filter: HWIO
+            int input1_i = input1_batch == 1 ? 0 : i;
+            if (!is_align) {
+                input1_tmp.assign({1, 1, c, n} /*shape*/,
+                                  static_cast<char *>(input1_element) +
+                                      input1_dtype_bytes * input1->get_element_index({input1_i, 0, 0}) /*element*/,
+                                  input1->exponent /*exponent*/,
+                                  input1->dtype /*dtype*/);
+            } else {
+                input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
+                                           input1_dtype_bytes * input1->get_element_index({input1_i, 0, 0}));
+            }
+
+            // output: NHWC
+            output_tmp.set_element_ptr(static_cast<char *>(output_element) +
+                                       output_dtype_bytes * output->get_element_index({i, 0, 0}));
+
+            m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
+        }
+    }
+
+    __attribute__((noinline)) void forward_as_conv_batched_4d(TensorBase *input0,
+                                                              TensorBase *input1,
+                                                              TensorBase *output,
+                                                              const std::vector<int> &origin_input0_shape,
+                                                              const std::vector<int> &origin_input1_shape,
+                                                              const std::vector<int> &origin_output_shape,
+                                                              runtime_mode_t mode)
+    {
+        const size_t input0_dtype_bytes = input0->get_dtype_bytes();
+        void *input0_element = input0->get_element_ptr();
+        const size_t input1_dtype_bytes = input1->get_dtype_bytes();
+        void *input1_element = input1->get_element_ptr();
+        const size_t output_dtype_bytes = output->get_dtype_bytes();
+        void *output_element = output->get_element_ptr();
+
+        int input0_batch0 = origin_input0_shape.size() == 2 ? 1
+            : origin_input0_shape.size() == 3               ? 1
+                                                            : origin_input0_shape[0];
+        int input1_batch0 = origin_input1_shape.size() == 2 ? 1
+            : origin_input1_shape.size() == 3               ? 1
+                                                            : origin_input1_shape[0];
+        int input0_batch1 = origin_input0_shape.size() == 2 ? 1
+            : origin_input0_shape.size() == 3               ? origin_input0_shape[0]
+                                                            : origin_input0_shape[1];
+        int input1_batch1 = origin_input1_shape.size() == 2 ? 1
+            : origin_input1_shape.size() == 3               ? origin_input1_shape[0]
+                                                            : origin_input1_shape[1];
+
+        int c = origin_input1_shape[origin_input1_shape.size() - 2];
+        int n = origin_input1_shape.back();
+        int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
+        bool is_align = (c * n % align) == 0;
+        input0->set_shape({input0_batch0,
+                           input0_batch1,
+                           origin_input0_shape[origin_input0_shape.size() - 2],
+                           origin_input0_shape.back()});
+        input1->set_shape({input1_batch0, input1_batch1, c, n});
+        int max_batch0 = std::max(input0_batch0, input1_batch0);
+        int max_batch1 = std::max(input0_batch1, input1_batch1);
+
+        TensorBase input0_tmp(
+            {1, 1, origin_input0_shape[origin_input0_shape.size() - 2], origin_input0_shape.back()} /*shape*/,
+            input0_element /*element*/,
+            input0->exponent /*exponent*/,
+            input0->dtype /*dtype*/,
+            false /*deep*/,
+            input0->caps /*caps*/);
+        TensorBase input1_tmp({1, 1, c, n} /*shape*/,
+                              input1_element /*element*/,
+                              input1->exponent /*exponent*/,
+                              input1->dtype /*dtype*/,
+                              is_align ? false : true /*deep*/,
+                              input1->caps /*caps*/);
+        TensorBase output_tmp(
+            {1, 1, origin_output_shape[origin_output_shape.size() - 2], origin_output_shape.back()} /*shape*/,
+            output_element /*element*/,
+            output->exponent /*exponent*/,
+            output->dtype /*dtype*/,
+            false /*deep*/,
+            output->caps /*caps*/);
+
+        for (int i = 0; i < max_batch0; i++) {
+            int input0_i = input0_batch0 == 1 ? 0 : i;
+            int input1_i = input1_batch0 == 1 ? 0 : i;
+
+            for (int j = 0; j < max_batch1; j++) {
+                int input0_j = input0_batch1 == 1 ? 0 : j;
+                int input1_j = input1_batch1 == 1 ? 0 : j;
+
+                // input: NHWC
+                input0_tmp.set_element_ptr(static_cast<char *>(input0_element) +
+                                           input0_dtype_bytes * input0->get_element_index({input0_i, input0_j, 0, 0}));
+
+                // filter: HWIO
+                if (!is_align) {
+                    input1_tmp.assign({1, 1, c, n} /*shape*/,
+                                      static_cast<char *>(input1_element) +
+                                          input1_dtype_bytes *
+                                              input1->get_element_index({input1_i, input1_j, 0, 0}) /*element*/,
+                                      input1->exponent /*exponent*/,
+                                      input1->dtype /*dtype*/);
+                } else {
+                    input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
+                                               input1_dtype_bytes *
+                                                   input1->get_element_index({input1_i, input1_j, 0, 0}));
+                }
+
+                // output: NHWC
+                output_tmp.set_element_ptr(static_cast<char *>(output_element) +
+                                           output_dtype_bytes * output->get_element_index({i, j, 0, 0}));
+
+                m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
+            }
+        }
+    }
+
     void forward_as_conv(ModelContext *context, runtime_mode_t mode)
     {
         TensorBase *input0 = context->get_tensor(m_inputs_index[0]);
@@ -252,219 +493,20 @@ public:
 
             m_conv(input0, input1, nullptr, output, mode);
 
+        } else if (origin_input0_shape.size() == 1 && origin_input1_shape.size() > 2) {
+            forward_as_conv_batched_1d(
+                input0, input1, output, origin_input0_shape, origin_input1_shape, origin_output_shape, mode);
+        } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 3) {
+            forward_as_conv_batched_3d(
+                input0, input1, output, origin_input0_shape, origin_input1_shape, origin_output_shape, mode);
+        } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 4) {
+            forward_as_conv_batched_4d(
+                input0, input1, output, origin_input0_shape, origin_input1_shape, origin_output_shape, mode);
         } else {
-            // batched matrix multiply
-            size_t input0_dtype_bytes = input0->get_dtype_bytes();
-            void *input0_element = input0->get_element_ptr();
-            size_t input1_dtype_bytes = input1->get_dtype_bytes();
-            void *input1_element = input1->get_element_ptr();
-            size_t output_dtype_bytes = output->get_dtype_bytes();
-            void *output_element = output->get_element_ptr();
-
-            if (origin_input0_shape.size() == 1 && origin_input1_shape.size() > 2) {
-                int input1_batch_size = 1;
-                for (int i = 0; i < origin_input1_shape.size() - 2; i++) {
-                    input1_batch_size *= origin_input1_shape[i];
-                }
-
-                int c = origin_input1_shape[origin_input1_shape.size() - 2];
-                int n = origin_input1_shape.back();
-                int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
-                bool is_align = (c * n % align) == 0;
-                input1->set_shape({input1_batch_size, c, n});
-
-                // input: NHWC
-                input0->set_shape({1, 1, 1, origin_input0_shape.back()});
-                // output: NHWC
-                output->set_shape({input1_batch_size, origin_output_shape.back()});
-
-                TensorBase input1_tmp({1, 1, c, n} /*shape*/,
-                                      input1_element /*element*/,
-                                      input1->exponent /*exponent*/,
-                                      input1->dtype /*dtype*/,
-                                      is_align ? false : true /*deep*/,
-                                      input1->caps /*caps*/);
-
-                for (int i = 0; i < input1_batch_size; i++) {
-                    // filter: HWIO
-                    if (!is_align) {
-                        input1_tmp.assign({1, 1, c, n} /*shape*/,
-                                          static_cast<char *>(input1_element) +
-                                              input1_dtype_bytes * input1->get_element_index({i, 0, 0}) /*element*/,
-                                          input1->exponent /*exponent*/,
-                                          input1->dtype /*dtype*/);
-                    } else {
-                        input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
-                                                   input1_dtype_bytes * input1->get_element_index({i, 0, 0}));
-                    }
-
-                    // output: NHWC
-                    TensorBase output_tmp({1, 1, 1, origin_output_shape.back()} /*shape*/,
-                                          static_cast<char *>(output_element) +
-                                              output_dtype_bytes * output->get_element_index({i, 0}) /*element*/,
-                                          output->exponent /*exponent*/,
-                                          output->dtype /*dtype*/,
-                                          false /*deep*/,
-                                          output->caps /*caps*/);
-
-                    m_conv(input0, &input1_tmp, nullptr, &output_tmp, mode);
-                }
-
-            } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 3) {
-                int input0_batch = origin_input0_shape.size() == 2 ? 1 : origin_input0_shape[0];
-                int input1_batch = origin_input1_shape.size() == 2 ? 1 : origin_input1_shape[0];
-
-                int c = origin_input1_shape[origin_input1_shape.size() - 2];
-                int n = origin_input1_shape.back();
-                int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
-                bool is_align = (c * n % align) == 0;
-                input0->set_shape(
-                    {input0_batch, origin_input0_shape[origin_input0_shape.size() - 2], origin_input0_shape.back()});
-                input1->set_shape({input1_batch, c, n});
-                int max_batch = std::max(input0_batch, input1_batch);
-
-                TensorBase input1_tmp({1, 1, c, n} /*shape*/,
-                                      input1_element /*element*/,
-                                      input1->exponent /*exponent*/,
-                                      input1->dtype /*dtype*/,
-                                      is_align ? false : true /*deep*/,
-                                      input1->caps /*caps*/);
-
-                for (int i = 0; i < max_batch; i++) {
-                    // input: NHWC
-                    int input0_i = input0_batch == 1 ? 0 : i;
-                    TensorBase input0_tmp({1,
-                                           1,
-                                           origin_input0_shape[origin_input0_shape.size() - 2],
-                                           origin_input0_shape.back()} /*shape*/,
-                                          static_cast<char *>(input0_element) +
-                                              input0_dtype_bytes *
-                                                  input0->get_element_index({input0_i, 0, 0}) /*element*/,
-                                          input0->exponent /*exponent*/,
-                                          input0->dtype /*dtype*/,
-                                          false /*deep*/,
-                                          input0->caps /*caps*/);
-
-                    // filter: HWIO
-                    int input1_i = input1_batch == 1 ? 0 : i;
-                    if (!is_align) {
-                        input1_tmp.assign({1, 1, c, n} /*shape*/,
-                                          static_cast<char *>(input1_element) +
-                                              input1_dtype_bytes *
-                                                  input1->get_element_index({input1_i, 0, 0}) /*element*/,
-                                          input1->exponent /*exponent*/,
-                                          input1->dtype /*dtype*/);
-                    } else {
-                        input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
-                                                   input1_dtype_bytes * input1->get_element_index({input1_i, 0, 0}));
-                    }
-
-                    // output: NHWC
-                    TensorBase output_tmp({1,
-                                           1,
-                                           origin_output_shape[origin_output_shape.size() - 2],
-                                           origin_output_shape.back()} /*shape*/,
-                                          static_cast<char *>(output_element) +
-                                              output_dtype_bytes * output->get_element_index({i, 0, 0}) /*element*/,
-                                          output->exponent /*exponent*/,
-                                          output->dtype /*dtype*/,
-                                          false /*deep*/,
-                                          output->caps /*caps*/);
-
-                    m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
-                }
-
-            } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 4) {
-                int input0_batch0 = origin_input0_shape.size() == 2 ? 1
-                    : origin_input0_shape.size() == 3               ? 1
-                                                                    : origin_input0_shape[0];
-                int input1_batch0 = origin_input1_shape.size() == 2 ? 1
-                    : origin_input1_shape.size() == 3               ? 1
-                                                                    : origin_input1_shape[0];
-                int input0_batch1 = origin_input0_shape.size() == 2 ? 1
-                    : origin_input0_shape.size() == 3               ? origin_input0_shape[0]
-                                                                    : origin_input0_shape[1];
-                int input1_batch1 = origin_input1_shape.size() == 2 ? 1
-                    : origin_input1_shape.size() == 3               ? origin_input1_shape[0]
-                                                                    : origin_input1_shape[1];
-
-                int c = origin_input1_shape[origin_input1_shape.size() - 2];
-                int n = origin_input1_shape.back();
-                int align = quant_type == QUANT_TYPE_SYMM_8BIT ? 16 : 8;
-                bool is_align = (c * n % align) == 0;
-                input0->set_shape({input0_batch0,
-                                   input0_batch1,
-                                   origin_input0_shape[origin_input0_shape.size() - 2],
-                                   origin_input0_shape.back()});
-                input1->set_shape({input1_batch0, input1_batch1, c, n});
-                int max_batch0 = std::max(input0_batch0, input1_batch0);
-                int max_batch1 = std::max(input0_batch1, input1_batch1);
-
-                TensorBase input1_tmp({1, 1, c, n} /*shape*/,
-                                      input1_element /*element*/,
-                                      input1->exponent /*exponent*/,
-                                      input1->dtype /*dtype*/,
-                                      is_align ? false : true /*deep*/,
-                                      input1->caps /*caps*/);
-
-                for (int i = 0; i < max_batch0; i++) {
-                    int input0_i = input0_batch0 == 1 ? 0 : i;
-                    int input1_i = input1_batch0 == 1 ? 0 : i;
-
-                    for (int j = 0; j < max_batch1; j++) {
-                        int input0_j = input0_batch1 == 1 ? 0 : j;
-                        int input1_j = input1_batch1 == 1 ? 0 : j;
-
-                        // input: NHWC
-                        TensorBase input0_tmp({1,
-                                               1,
-                                               origin_input0_shape[origin_input0_shape.size() - 2],
-                                               origin_input0_shape.back()} /*shape*/,
-                                              static_cast<char *>(input0_element) +
-                                                  input0_dtype_bytes *
-                                                      input0->get_element_index({input0_i, input0_j, 0, 0}) /*element*/,
-                                              input0->exponent /*exponent*/,
-                                              input0->dtype /*dtype*/,
-                                              false /*deep*/,
-                                              input0->caps /*caps*/);
-
-                        // filter: HWIO
-                        if (!is_align) {
-                            input1_tmp.assign({1, 1, c, n} /*shape*/,
-                                              static_cast<char *>(input1_element) +
-                                                  input1_dtype_bytes *
-                                                      input1->get_element_index({input1_i, input1_j, 0, 0}) /*element*/,
-                                              input1->exponent /*exponent*/,
-                                              input1->dtype /*dtype*/);
-                        } else {
-                            input1_tmp.set_element_ptr(static_cast<char *>(input1_element) +
-                                                       input1_dtype_bytes *
-                                                           input1->get_element_index({input1_i, input1_j, 0, 0}));
-                        }
-
-                        // output: NHWC
-                        TensorBase output_tmp({1,
-                                               1,
-                                               origin_output_shape[origin_output_shape.size() - 2],
-                                               origin_output_shape.back()} /*shape*/,
-                                              static_cast<char *>(output_element) +
-                                                  output_dtype_bytes *
-                                                      output->get_element_index({i, j, 0, 0}) /*element*/,
-                                              output->exponent /*exponent*/,
-                                              output->dtype /*dtype*/,
-                                              false /*deep*/,
-                                              output->caps /*caps*/);
-
-                        m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
-                    }
-                }
-
-            } else {
-                ESP_LOGE("MatMul",
-                         "Impossible matmul, input0 dims: %d, input1 dims: %d",
-                         origin_input0_shape.size(),
-                         origin_input1_shape.size());
-            }
+            ESP_LOGE("MatMul",
+                     "Impossible matmul, input0 dims: %d, input1 dims: %d",
+                     origin_input0_shape.size(),
+                     origin_input1_shape.size());
         }
 
         input0->set_shape(origin_input0_shape);

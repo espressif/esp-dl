@@ -50,9 +50,9 @@ zero-overhead runtime dispatch, dual-core reuse, and link-time `--gc-sections` s
 Module (dl/module/include/dl_module_<op>.hpp)
   └─ Thin shell: deserialize(), get_output_shape(), forward() -> base::<Base>()
        └─ Base Executor (dl/base/dl_base_<base>.hpp/.cpp)
-            └─ fill_args(), split_args() for dual-core, select_kernel(), forward_dual_core()
+            └─ fill_args(), select_kernel(), noinline try_dispatch_dual_core() -> forward_dual_core()
                  └─ Kernel Table (dl/base/kernel/dl_<base>_kernel.hpp/.cpp)
-                      └─ ABI-locked Args + packed uint16_t key + std::lower_bound over dl_<base>_select.inc
+                      └─ ABI-locked Args + packed uint8_t/uint16_t key + std::lower_bound over select/dl_<op>_select.inc
                            ├─ C Reference (dl/base/kernel/dl_<base>_c.hpp/.cpp): 1-arg dl_c_<dtype>_<op>(void *args)
                            └─ PIE SIMD ASM (dl/base/isa/{tie728,esp32p4}/dl_<isa>_<base>.S): 1-arg + per-symbol .section
 ```
@@ -71,44 +71,48 @@ Module (dl/module/include/dl_module_<op>.hpp)
    `static_assert(offsetof(...))`. C++-only metadata (such as `quant_type`, op enum, alignment
    flags used only by `select_kernel`) goes after the locked header.
 3. **Table-driven kernel selection (no scattered `#if CONFIG_PIE_*` dispatch)**: `dl_<base>_kernel.cpp`
-   packs runtime features into a `uint16_t` key and runs `std::lower_bound` over
-   `#include "dl_<base>_select.inc"`. `esp-dl/spec/rules/<base>.py` uses the **exact same bit
-   layout** to generate either the full table or a stripped subset.
+   packs runtime features into a compact unsigned integer key (`uint8_t` or `uint16_t`, e.g., `uint16_t`
+   for `conv`, `uint8_t` for `elemwise`) and runs `std::lower_bound` over one or more generated
+   `#include "select/dl_<op>_select.inc"` tables. `esp-dl/spec/rules/<base>.py` uses the **exact same bit
+   layout** to generate either the full table(s) or a stripped subset.
 4. **Per-symbol ASM sections (mandatory for `--gc-sections`)**: Every global assembly function
    MUST be placed in its own per-symbol section `.section .text.<symbol_name>, "ax", @progbits`
    (or `.section .iram1.<symbol_name>, "ax", @progbits` only for small IRAM-critical scalar kernels
    such as Xtensa/RISC-V MAC loops). Never put multiple functions into shared `.text` or shared
    `.iram1` (that breaks linker dead-code stripping). Note that unrefactored legacy `.S` files in
    the tree are migrated incrementally as each operator family is refactored.
-5. **Module registration lives in `spec/registry.py`, NOT `dl_module_creator.hpp/.cpp`**:
-   `dl_module_creator.cpp` is a fixed shell including generated `dl_module_includes.inc` and
-   `dl_module_register.inc`. Adding or renaming an operator means editing `esp-dl/spec/registry.py`.
-6. **Python/C++ parity enforced by Host CI**: Every base in `spec/registry.py::ALL_BASES` MUST have
-   a matching verifier `tools/host_test/strip_cases/<base>.py`. `tools/host_test/test_strip_select.py`
-   dynamically imports every base in `ALL_BASES` and fails CI if a verifier is missing.
+5. **Module registration rows are generated from `spec/registry.py`**:
+   `dl_module_creator.cpp` includes all module headers directly and pulls registration rows from
+   generated `dl_module_register.inc`. Adding an operator means adding its `#include` (if new header)
+   to `dl_module_creator.cpp` and registering the op name in `esp-dl/spec/registry.py`.
+6. **Python/C++ parity enforced by Host CI**: Every select-table family in
+   `spec/registry.py::ALL_SELECT_TABLES` MUST have a matching verifier
+   `tools/host_test/strip_cases/<family>.py`. `tools/host_test/test_strip_select.py`
+   dynamically imports every entry in `ALL_SELECT_TABLES` and fails CI if a verifier is missing.
 
 ### Project Layout
 
 ```
 esp-dl/esp-dl/                                 # esp-dl component directory inside repo root `esp-dl/`
 ├── dl/module/include/dl_module_<op>.hpp       # Module layer: thin deserialize / shape / forward wrapper
-├── dl/module/src/dl_module_creator.cpp        # Fixed shell (DO NOT edit — generated .inc files)
-├── dl/base/dl_base_<base>.hpp/.cpp            # Base executor class: fill_args, split_args, operator()
-├── dl/base/kernel/dl_<base>_kernel.hpp/.cpp   # ABI-locked Args, packed key, dl_<base>_select.inc lookup
+├── dl/module/src/dl_module_creator.cpp        # Static module includes + generated dl_module_register.inc
+├── dl/base/dl_base_<base>.hpp/.cpp            # Base executor class: fill_args, try_dispatch_dual_core, operator()
+├── dl/base/kernel/dl_<base>_kernel.hpp/.cpp   # ABI-locked Args, packed key, select/dl_<op>_select.inc lookup
 ├── dl/base/kernel/dl_<base>_c.hpp/.cpp        # Self-contained 1-arg C reference kernels (S8/S16/F32)
 ├── dl/base/isa/tie728/dl_tie728_<base>.S      # ESP32-S3 PIE V1 (TIE728) SIMD kernels (per-symbol sections)
 ├── dl/base/isa/esp32p4/dl_esp32p4_<base>.S    # ESP32-P4 & ESP32-S31 PIE V2 SIMD kernels (per-symbol sections)
 ├── spec/
-│   ├── registry.py                            # Canonical ALL_MODULES, ALL_BASES, module_header()
+│   ├── registry.py                            # Canonical ALL_MODULES, ALL_BASES, ALL_SELECT_TABLES, kernel lookup
 │   ├── rules/<base>.py                        # Kernel rules, pack_<base>_key, node feature extractor
 │   ├── resolve.py                             # .espdl -> .req.yml resolver
 │   ├── merge.py                               # Multi-.req.yml validator & union merger
-│   └── generate.py                            # Generates dl_module_*.inc & dl_<base>_select.inc
+│   └── generate.py                            # Generates dl_module_register.inc & select/dl_<op>_select.inc
 ├── cmake/strip.cmake & strip_finalize.cmake   # Two-phase compile-time stripping CMake pipeline
 esp-dl/tools/host_test/                        # Repo-root `tools/host_test/`
-├── test_strip_select.py                       # Dynamic Host CI gate across all ALL_BASES (5 compile-group targets)
+├── test_strip_select.py                       # Dynamic Host CI gate across ALL_SELECT_TABLES (5 compile-group targets)
 ├── strip_cases/<base>.py                      # Per-base --strip & Python/C++ key parity verifier (1:1 with spec/rules/)
-└── test_conv_split.py                         # Conv::split_args white-box invariant tests
+├── test_dual_core_split.py                    # Dynamic Host CI gate for dual-core split invariants (P4/S3/ESP32 + half-even)
+└── split_cases/<base>.cpp[/.py]               # Per-base try_dispatch_dual_core white-box tests (optional .py hook)
 esp-dl/tools/ops_test/
 ├── config/op_cfg.toml                         # Test configurations per operator
 ├── torch_ops_test.py / onnx_ops_test.py       # PyTorch / ONNX test model builders
@@ -142,7 +146,7 @@ operators, multi-op families, or anything with SIMD/alignment/dtype kernel varia
 | Category | Architecture | Current In-Repo Reference |
 |----------|-------------|---------------------------|
 | **Convolution / Gemm / MatMul** | Table-driven Base (`conv`) | `dl_module_conv.hpp`, `dl_base_conv.*`, `dl_conv_kernel.*`, `spec/rules/conv.py`, `strip_cases/conv.py` |
-| **Elementwise binary** | Table-driven Base (target pattern; legacy files still in tree until refactored) | Follow `references/esp-dl-templates.md` §1 (1-arg Base + Kernel + `spec/rules/`) |
+| **Elementwise binary (16 ops)** | Table-driven Base (`elemwise`) | `dl_module_elemwise.hpp`, `dl_base_elemwise.*`, `dl_elemwise_kernel.*`, `spec/rules/elemwise.py`, `strip_cases/elemwise.py` |
 | **Reduce / Normalization** | Table-driven Base (target pattern; legacy files still in tree until refactored) | Follow `references/esp-dl-templates.md` §1 (1-arg Base + Kernel + `spec/rules/`) |
 | **Pooling / Unary Compute** | Table-driven Base (recommended when refactoring/adding SIMD) | Follow `references/esp-dl-templates.md` §1 |
 | **Activation (LUT)** | Lightweight Module (no `.inc` kernel table) | `dl_module_lut.hpp`, `dl_module_hard_swish.hpp` |
@@ -164,7 +168,7 @@ debugging computation logic and layout bugs.
   depending on ONNX semantics).
 
 In the table-driven architecture, `float32` is handled uniformly as a C reference row
-(`dl_c_f32_<op>`) inside `dl_<base>_select.inc` — no SIMD needed, no special-case branches in the
+(`dl_c_f32_<op>`) inside `select/dl_<op>_select.inc` — no SIMD needed, no special-case branches in the
 Module layer.
 
 ---
@@ -189,18 +193,15 @@ Keep `Module` subclasses intentionally thin:
    when input/output element sizes or broadcast patterns differ).
 6. **Implement `print()`** — concise `ESP_LOGI` summary for debugging.
 
-### 2.2 Register the Module in `esp-dl/spec/registry.py`
+### 2.2 Register the Module in `dl_module_creator.cpp` & `esp-dl/spec/registry.py`
 
-**Do NOT edit `dl_module_creator.hpp` or `dl_module_creator.cpp`.** Both `dl_module_includes.inc`
-and `dl_module_register.inc` are generated by `esp-dl/spec/generate.py` from `esp-dl/spec/registry.py`:
+`dl_module_register.inc` is generated by `esp-dl/spec/generate.py` from `esp-dl/spec/registry.py`:
 
 1. Add the PascalCase ONNX op name (matching `dl::module::<OpName>`) to `ALL_MODULES` in
    `esp-dl/spec/registry.py` (or to `<BASE>_OP_TYPES` in `esp-dl/spec/rules/<base>.py` if it
    belongs to a table-driven family, which is unpacked into `ALL_MODULES`).
-2. Verify `module_header(mod)` maps it to the exact header filename under `dl/module/include/`.
-   If the header name does not follow default `CamelCase -> dl_module_snake_case.hpp` (e.g. a
-   family header or acronym like `PRelu` / `MatMul`), update `module_header()` or
-   `_SPECIAL_MODULE_HEADERS`.
+2. Add `#include "dl_module_<op>.hpp"` to `esp-dl/dl/module/src/dl_module_creator.cpp` (if not
+   already included via a family header).
 3. `esp-dl/CMakeLists.txt` automatically globs `dl/base`, `dl/base/kernel`, and the target's
    `dl/base/isa/<isa>` directories — no manual source list edits are needed unless adding a new directory.
 
@@ -221,15 +222,15 @@ three pairs of files:
 - In `dl_<base>_kernel.cpp`:
   - Declare target PIE symbols under `#if CONFIG_PIE_V1_BOOST` (ESP32-S3) and
     `#elif CONFIG_PIE_V2_BOOST` (ESP32-P4 / ESP32-S31) with `extern "C"`.
-  - Define the selection row struct and table:
+  - Define the selection row struct and table (single table or per-op tables for multi-op families):
     ```cpp
     struct dl_<base>_sel_row {
-        uint16_t key;
+        uint16_t key; // or uint8_t when packed features fit in <= 8 bits
         void (*fn)();
     };
 
     static const dl_<base>_sel_row dl_<base>_sel[] = {
-    #include "dl_<base>_select.inc"
+    #include "select/dl_<op>_select.inc"
         {0, nullptr},
     };
     ```
@@ -249,6 +250,13 @@ three pairs of files:
 - **Quantization math safety**: Always use `dl::tool::shift_and_round` and `dl::tool::truncate`
   for quantized shifts/clamping. Never write raw signed left/right shifts that can trigger C++ UB
   on large shifts or `INT32_MIN`.
+- **C loop & `-ffast-math` hygiene**:
+  - Use canonical counted loops `for (int32_t i = 0; i < n; ++i)` (rather than `while (n--)`) so GCC
+    can unroll and schedule cleanly across RISC-V and Xtensa, and hoist invariant range checks out
+    of integer hot loops (e.g., safe-range fast path before per-element saturation/div-by-zero checks).
+  - Under `-ffast-math` / `-ffinite-math-only`, check float NaN / ±Inf / saturation bounds via
+    IEEE-754 integer bit masks (`abs_bits >= 0x43000000` / `0x47000000`) instead of `std::isnan` or
+    float comparisons; this stays valid under fast-math and avoids soft-float calls on FPU-less chips.
 
 ### 3.3 Base Executor Class (`dl/base/dl_base_<base>.hpp/.cpp`)
 
@@ -257,19 +265,32 @@ three pairs of files:
   to invoke the Base layer directly without FlatBuffers.
 - `fill_args()`: validate shapes/dtypes, coalesce contiguous dimensions (e.g., 2D row/inner or
   N-D odometer tables), precompute exponents/scales/strides/alignment remainders.
-- Multi-core dispatch (`#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1`):
-  - Implement `split_args(<Base>Args args[2], runtime_mode_t mode)` respecting
-    `RUNTIME_MODE_SINGLE_CORE`, `RUNTIME_MODE_MULTI_CORE`, and `RUNTIME_MODE_AUTO` (with an
-    element/row threshold so tiny tensors don't pay IPC overhead).
-  - Dispatch via `dl::base::forward_dual_core(fn, &args[0], &args[1])`.
-  - When `split_args` changes geometry/alignment of either half (e.g., Conv padding/spatial splits),
-    re-select or guarantee kernel invariance per half (and add a host white-box test like
-    `tools/host_test/test_conv_split.py`).
+  - Keep a single unzeroed `<Base>Args args;` on the `operator()` stack and explicitly assign every
+    field in `fill_args()` (avoid redundant `Args args[2] = {}` / `args = {}` `memset`s).
+  - Use shifts/masks for runtime power-of-two VLEN divisions (`16 / elem_bytes`), avoiding hardware
+    or software integer `div`/`rem` on hot setup paths.
+- Multi-core dispatch (gate solely on `#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1`, NOT on PIE macros,
+  so non-PIE dual-core chips like ESP32 benefit as well):
+  - Implement a `__attribute__((noinline))` helper
+    `static bool try_dispatch_dual_core(<base>_fn_t fn, const <Base>Args &args, runtime_mode_t mode, ...)`
+    and call `if (!try_dispatch_dual_core(fn, args, mode)) { fn(&args); }` from `operator()`.
+  - Place `mode`, geometry, and `mode == RUNTIME_MODE_AUTO` threshold early-returns **before**
+    declaring `<Base>Args tasks[2];`, and copy `tasks[0] = args; tasks[1] = args;` only once a split
+    is confirmed. When it returns `false`, the `tasks[2]` frame has already been popped so single-core
+    execution of `fn(&args)` never carries double-`Args` stack overhead (and GCC shrink-wrapping on
+    RISC-V skips allocating the frame entirely on early return).
+  - Thresholds apply **only** to `RUNTIME_MODE_AUTO`; `RUNTIME_MODE_MULTI_CORE` must bypass size/MAC
+    thresholds whenever the tensor geometry is splittable (this also ensures small-tensor dual-core
+    unit tests actually exercise the split path).
+  - When splitting changes geometry/alignment of either half (e.g., Conv padding/spatial splits or
+    Elemwise unaligned tail offsets), re-select or guarantee kernel invariance per half (and add a
+    host white-box test under `tools/host_test/split_cases/<base>.cpp`, auto-discovered by
+    `tools/host_test/test_dual_core_split.py`).
 
 ### 3.4 When to Skip the Kernel Table
 
 For shape-only ops (`Reshape`, `Transpose`, `Slice`) or pure LUT activations (`LUT`, `Gelu`),
-a `dl_<base>_select.inc` kernel table is unnecessary. Keep `module_base(mod)` returning `None` in
+a `select/dl_<op>_select.inc` kernel table is unnecessary. Keep `module_base(mod)` returning `None` in
 `spec/registry.py` so only module-level stripping applies.
 
 ---
@@ -277,7 +298,7 @@ a `dl_<base>_select.inc` kernel table is unnecessary. Keep `module_base(mod)` re
 ## Phase 4: Compile-Time Strip Spec & Host Verification (`spec/` + `tools/host_test/`)
 
 **Required for every new or refactored table-driven Base.** Skipping this breaks both full builds
-(`dl_<base>_select.inc` won't exist) and `--strip` builds.
+(`select/dl_<op>_select.inc` won't exist) and `--strip` builds.
 
 ### 4.1 Add `esp-dl/spec/rules/<base>.py`
 
@@ -290,8 +311,10 @@ Implement the standard rule-module interface (see `esp-dl/spec/rules/conv.py` an
   legal `(key, fn)` rules for the target (remember the 5 physical ISA groups in `spec.TARGET_GROUPS`:
   `esp32` → Xtensa+MAC16, `esp32s2` → Xtensa scalar, `esp32c2`/`esp32c3`/`esp32c5`/`esp32c6` →
   RISC-V scalar, `esp32s3` → PIE V1 `dl_tie728_*`, `esp32p4`/`esp32s31` → PIE V2 `dl_esp32p4_*`).
-- `<base>_select_rows(idf_target, active_kernels=None) -> list[tuple[int, str]]` — sorted by key,
-  rejecting duplicate/conflicting keys, optionally filtered by `active_kernels`.
+- `<base>_select_rows(idf_target, active_kernels=None) -> list[tuple[int, str]]` (for single-table
+  bases like `conv`) or `<base>_select_tables(idf_target, active_kernels=None) -> dict[str, list[tuple[int, str]]]`
+  (for multi-op families like `elemwise`) — sorted by key, rejecting duplicate/conflicting keys,
+  optionally filtered by `active_kernels`.
 - `<base>_legal_kernels(idf_target, op=None) -> set[str]`.
 - `select_<base>_node_kernels(nd, inits, val_infos, idf_target, row_map=None) -> list[str]` —
   predicts the exact kernel(s) a `.espdl` graph node will select at runtime.
@@ -299,33 +322,32 @@ Implement the standard rule-module interface (see `esp-dl/spec/rules/conv.py` an
 ### 4.2 Wire into `spec/registry.py`, `spec/generate.py`, and `spec/resolve.py`
 
 1. `esp-dl/spec/registry.py`:
-   - Add `"<base>"` to `ALL_BASES`.
+   - Add `"<family>"` to `ALL_SELECT_TABLES` and the base name(s) to `ALL_BASES`.
    - Include `*<BASE>_OP_TYPES` in `ALL_MODULES`.
-   - Handle `<base>` in `module_base()`, `module_legal_kernels()`, `base_legal_kernels()`, and
-     (if family header) `module_header()`.
+   - Handle `<base>` in `module_base()`, `module_legal_kernels()`, and `base_legal_kernels()`.
 2. `esp-dl/spec/generate.py`:
-   - Call `<base>_select_rows(target)` inside `validate_select()`.
-   - Emit `dl_<base>_select.inc` inside `write_all_select_tables()`.
+   - Call `<base>_select_rows(target)` (or `<base>_select_tables(target)`) inside `validate_select()`.
+   - Emit `select/dl_<op>_select.inc` inside `write_all_select_tables()`.
 3. `esp-dl/spec/resolve.py`:
    - Dispatch nodes with `op_type in <BASE>_OP_TYPES` to `select_<base>_node_kernels(...)`.
 
-### 4.3 Add Host Strip-Select Verifier (`tools/host_test/strip_cases/<base>.py`)
+### 4.3 Add Host Strip-Select Verifier (`tools/host_test/strip_cases/<family>.py`)
 
-Create `tools/host_test/strip_cases/<base>.py` exposing `verify(tmp: pathlib.Path) -> None`:
+Create `tools/host_test/strip_cases/<family>.py` exposing `verify(tmp: pathlib.Path) -> None`:
 - Construct boundary test nodes covering every op in `OP_TYPES`, `S8`/`S16`/`F32`, aligned &
   unaligned shapes, and all feature bits in `pack_<base>_key`.
 - Across all representative targets in `STRIP_TARGETS` (derived from `spec.TARGET_GROUPS`):
   1. Call `select_<base>_node_kernels(...)` with `CaptureRowMap` to capture expected `(key, fn)`.
-  2. Write a `.req.yml` and run `spec/generate.py --strip` to produce a strictly stripped `dl_<base>_select.inc`.
+  2. Write a `.req.yml` and run `spec/generate.py --strip` to produce strictly stripped `select/dl_<op>_select.inc` tables.
   3. Compile the real C++ `<base>_select_kernel` tail extracted from `dl_<base>_kernel.cpp` with
      host `g++`, assert both packed-key equality and returned function-pointer equality for every node.
 
-`tools/host_test/test_strip_select.py` discovers `strip_cases.<base>` automatically from
-`spec.registry.ALL_BASES` — **you do NOT need to edit `test_strip_select.py`**.
+`tools/host_test/test_strip_select.py` discovers `strip_cases.<family>` automatically from
+`spec.registry.ALL_SELECT_TABLES` — **you do NOT need to edit `test_strip_select.py`**.
 
 Run immediately on the host (takes a few seconds, no Docker needed):
 ```bash
-python3 tools/host_test/test_strip_select.py --base <base>
+python3 tools/host_test/test_strip_select.py --base <family>   # entry in ALL_SELECT_TABLES (e.g. conv, elemwise)
 python3 tools/host_test/test_strip_select.py
 ```
 
@@ -402,7 +424,7 @@ Cover at least:
 
 ```bash
 python3 tools/host_test/test_strip_select.py
-python3 tools/host_test/test_conv_split.py   # if Conv or split logic was touched
+python3 tools/host_test/test_dual_core_split.py   # or --base <base> for a single operator
 ```
 
 Fix any Python/C++ packed-key mismatch, missing kernel symbol, or missing `strip_cases/<base>.py`
@@ -533,7 +555,7 @@ encoding, QACC/ACCX/XACC usage, and scheduling details, consult the sibling skil
 
 1. Declare the new `extern "C"` symbols in `dl_<base>_kernel.cpp` under `CONFIG_PIE_V1_BOOST` / `CONFIG_PIE_V2_BOOST`.
 2. Update `esp-dl/spec/rules/<base>.py` so the target's `_isa_prefix` / rule generator emits the new symbol name.
-3. Re-run `python3 tools/host_test/test_strip_select.py --base <base>` to verify parity across all 5 compile groups.
+3. Re-run `python3 tools/host_test/test_strip_select.py --base <family>` to verify parity across all 5 compile groups.
 4. Re-run Phase 7 on ESP32-S3 and ESP32-P4 hardware (and ESP32 for C fallback).
 
 See `references/esp-dl-templates.md` §4 for complete S3 & P4 1-arg assembly templates.
@@ -563,7 +585,7 @@ Do **not** consider the task complete until documentation is updated:
        -o .
    ```
 2. **Update `docs/zh_CN/tutorials/how_to_strip_operators.rst`** (whenever a new table-driven Base
-   is added to `ALL_BASES`): update the covered bases list, generated `dl_<base>_select.inc` list,
+   is added to `ALL_BASES`): update the covered bases list, generated `select/dl_<op>_select.inc` list,
    and `bases.<base>` documentation.
 
 ---
@@ -572,15 +594,15 @@ Do **not** consider the task complete until documentation is updated:
 
 ### esp-dl Module, Base & Kernel files:
 - [ ] `esp-dl/dl/module/include/dl_module_<op>.hpp` — Thin Module class (`deserialize`, `get_output_shape`, `forward` delegating to `base::<Base>`)
-- [ ] `esp-dl/dl/base/kernel/dl_<base>_kernel.hpp/.cpp` — ABI-locked `Args` (`static_assert`), `pack_key`, `#include "dl_<base>_select.inc"`, `std::lower_bound`
+- [ ] `esp-dl/dl/base/kernel/dl_<base>_kernel.hpp/.cpp` — ABI-locked `Args` (`static_assert`), `pack_key`, `#include "select/dl_<op>_select.inc"`, `std::lower_bound`
 - [ ] `esp-dl/dl/base/kernel/dl_<base>_c.hpp/.cpp` — Self-contained 1-arg C reference kernels (`s8`, `s16`, `f32`)
-- [ ] `esp-dl/dl/base/dl_base_<base>.hpp/.cpp` — Base executor (`fill_args`, dual-core `split_args`, `forward_dual_core`)
+- [ ] `esp-dl/dl/base/dl_base_<base>.hpp/.cpp` — Base executor (`fill_args`, `noinline try_dispatch_dual_core`, `forward_dual_core`)
 - [ ] `esp-dl/dl/base/isa/tie728/dl_tie728_<base>.S` — S3 PIE V1 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
 - [ ] `esp-dl/dl/base/isa/esp32p4/dl_esp32p4_<base>.S` — P4/S31 PIE V2 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
 
 ### Compile-time strip spec & Host CI gate:
-- [ ] `esp-dl/spec/registry.py` — Register module in `ALL_MODULES` (+ `ALL_BASES` / `module_base` / `module_header` / `*_legal_kernels`)
-- [ ] `esp-dl/spec/rules/<base>.py` — Rules, `pack_<base>_key`, `<base>_select_rows`, `select_<base>_node_kernels`
+- [ ] `esp-dl/spec/registry.py` — Register module in `ALL_MODULES` (+ `ALL_SELECT_TABLES` / `ALL_BASES` / `module_base` / `*_legal_kernels`) and add `#include` to `dl_module_creator.cpp` if new header
+- [ ] `esp-dl/spec/rules/<base>.py` — Rules, `pack_<base>_key`, `<base>_select_rows` / `<base>_select_tables`, `select_<base>_node_kernels`
 - [ ] `esp-dl/spec/generate.py` & `esp-dl/spec/resolve.py` — Wire table generation and `.espdl` node kernel resolution
 - [ ] `tools/host_test/strip_cases/<base>.py` — Host `--strip` & Python/C++ key parity verifier (`verify(tmp)`)
 - [ ] Pass `python3 tools/host_test/test_strip_select.py` (all bases × 5 compile groups: esp32 / esp32s2 / esp32c2 / esp32s3 / esp32p4)
