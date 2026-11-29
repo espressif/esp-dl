@@ -5,11 +5,10 @@
 #### dl_tie728_s16_avg_pool2d series
 ####
 ############################################################################################################################################################
+    .section .iram1.dl_tie728_s16_avg_pool2d_22c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_avg_pool2d_22c1
     .type	dl_tie728_s16_avg_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s16_avg_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -57,11 +56,10 @@ dl_tie728_s16_avg_pool2d_22c1:
     retw
 
 
+    .section .iram1.dl_tie728_s16_unaligned_avg_pool2d_22c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_unaligned_avg_pool2d_22c1
     .type	dl_tie728_s16_unaligned_avg_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s16_unaligned_avg_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -201,11 +199,10 @@ dl_tie728_s16_unaligned_avg_pool2d_22c1_remainder:
 
 
 
+    .section .iram1.dl_tie728_s16_avg_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_avg_pool2d_hwc1
     .type	dl_tie728_s16_avg_pool2d_hwc1, @function
-    .section .iram1
 dl_tie728_s16_avg_pool2d_hwc1:
     .align      4
     entry       sp,     16
@@ -334,11 +331,10 @@ dl_tie728_s16_max_pool2d_h1c1_small_channel:
 
 
 
+    .section .iram1.dl_tie728_s16_unaligned_avg_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_unaligned_avg_pool2d_hwc1
     .type	dl_tie728_s16_unaligned_avg_pool2d_hwc1, @function
-    .section .iram1
 dl_tie728_s16_unaligned_avg_pool2d_hwc1:
     .align      4
     entry       sp,     16
@@ -560,11 +556,10 @@ dl_tie728_s16_unaligned_avg_pool2d_h1c1_small_channel:
 ####   - scratch_ptr is 16-byte aligned with >= 52 bytes available
 ############################################################################################################################################################
 
+    .section .iram1.dl_tie728_s16_avg_pool2d_hwc_sum, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_avg_pool2d_hwc_sum
     .type	dl_tie728_s16_avg_pool2d_hwc_sum, @function
-    .section .iram1
 dl_tie728_s16_avg_pool2d_hwc_sum:
     .align      4
     entry       sp,     16

@@ -7,11 +7,10 @@
 #include "dl_tie728_s8.S"
 
 
+    .section .iram1.dl_tie728_s8_avg_pool2d_22c1, "ax", @progbits
 	.align 4
-    .text
     .global dl_tie728_s8_avg_pool2d_22c1
     .type	dl_tie728_s8_avg_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s8_avg_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -62,11 +61,10 @@ dl_tie728_s8_avg_pool2d_22c1:
 
 
 
+    .section .iram1.dl_tie728_s8_unaligned_avg_pool2d_22c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_avg_pool2d_22c1
     .type   dl_tie728_s8_unaligned_avg_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s8_unaligned_avg_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -230,11 +228,10 @@ dl_tie728_s8_unaligned_avg_pool2d_22c1_end:
 
 
 
+    .section .iram1.dl_tie728_s8_avg_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_avg_pool2d_hwc1
     .type	dl_tie728_s8_avg_pool2d_hwc1, @function
-    .section .iram1
 dl_tie728_s8_avg_pool2d_hwc1:
     .align      4
     entry       sp,     16
@@ -361,11 +358,10 @@ dl_tie728_s8_max_pool2d_h1_small_channel:
 
 
 
+    .section .iram1.dl_tie728_s8_unaligned_avg_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_avg_pool2d_hwc1
     .type	dl_tie728_s8_unaligned_avg_pool2d_hwc1, @function
-    .section .iram1
 dl_tie728_s8_unaligned_avg_pool2d_hwc1:
     .align      4
     entry       sp,     16
@@ -566,11 +562,10 @@ dl_tie728_s8_unaligned_avg_pool2d_hwc1_end:
 ####   - filter_height * filter_width <= 4095 (|sum| <= 128 * area <= 2^19 - 1, no QACC saturation)
 ############################################################################################################################################################
 
+    .section .iram1.dl_tie728_s8_avg_pool2d_hwc_sum, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_avg_pool2d_hwc_sum
     .type	dl_tie728_s8_avg_pool2d_hwc_sum, @function
-    .section .iram1
 dl_tie728_s8_avg_pool2d_hwc_sum:
     .align      4
     entry       sp,     16

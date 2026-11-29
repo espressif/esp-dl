@@ -2,7 +2,7 @@
 #include "dl_esp32p4_common.S"
 
 
-    .text
+    .section .text.dl_esp32p4_s16_s16_requantize_linear, "ax", @progbits
     .align 2
     .global dl_esp32p4_s16_s16_requantize_linear
     .type   dl_esp32p4_s16_s16_requantize_linear, @function
@@ -91,7 +91,7 @@ dl_esp32p4_s16_s16_requantize_linear:
 
 
 
-    .text
+    .section .text.dl_esp32p4_s16_s8_requantize_linear, "ax", @progbits
     .align 2
     .global dl_esp32p4_s16_s8_requantize_linear
     .type   dl_esp32p4_s16_s8_requantize_linear, @function

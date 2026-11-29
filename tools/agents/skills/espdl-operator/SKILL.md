@@ -1,479 +1,431 @@
 ---
 name: espdl-operator
 description: >
-  End-to-end guide for implementing, testing, and optimizing neural network operators in the ESP-DL framework.
-  Covers C++ module implementation, C reference kernels, SIMD assembly optimization, esp-ppq quantization
-  strategy integration, Docker-based build/test, and inference result alignment between esp-dl and esp-ppq.
-  Use this skill whenever the user wants to add a new operator, implement an operator, optimize an existing
-  operator with SIMD, add quantization support for an operator, or test/validate operator correctness.
-  Also triggers for "算子实现", "添加算子", "SIMD优化", "量化支持", "算子对齐" and similar phrases.
+  End-to-end guide for implementing, refactoring, testing, and optimizing neural network operators
+  in the ESP-DL framework. Covers the unified 4-layer architecture (thin Module, Base executor with
+  dual-core splitting, ABI-locked 1-arg self-contained C & PIE SIMD kernels, table-driven kernel
+  selection), compile-time operator/kernel stripping (`spec/` + per-symbol ASM sections + `--gc-sections`),
+  host strip-select parity tests (`tools/host_test/`), esp-ppq quantization integration, Docker-based
+  build/test, and inference alignment between esp-dl and esp-ppq.
+  Use this skill whenever the user wants to add a new operator, refactor an existing operator to the
+  new architecture, implement C or PIE SIMD kernels, wire up compile-time stripping rules, add
+  quantization support, or test/validate operator correctness.
+  Also triggers for "算子实现", "算子重构", "添加算子", "SIMD优化", "编译裁剪", "核选择表", "量化支持", "算子对齐" and similar phrases.
 ---
 
-# ESP-DL Operator Development Skill
+# ESP-DL Operator Development & Refactoring Skill
 
-This skill guides you through the complete lifecycle of implementing a neural network operator in ESP-DL:
-from C++ module code, through quantization support in esp-ppq, to Docker-based validation that ensures
-inference results align between the quantization tool and the on-device runtime.
+This skill guides you through the complete lifecycle of **adding a new operator** or **refactoring
+an existing operator** in ESP-DL: from the thin C++ Module and Base/Kernel layers, through
+compile-time strip rules (`spec/`) and host CI gates (`tools/host_test/`), through quantization
+support in `esp-ppq`, to Docker-based hardware validation that aligns `esp-ppq` and `esp-dl`.
 
 ## Workflow Continuity — Read This First
 
-This skill describes a multi-phase pipeline: research → implement → test → optimize → document.
-The most critical transition is **from code modification (Phases 2–5) to testing (Phase 6)**.
+This skill describes a multi-phase pipeline:
+research → implement/refactor → spec & host gate → esp-ppq → ops_test → Docker & hardware test → optimize → document.
 
-**After completing ANY code change — whether it's a new module, a base layer fix, an esp-ppq
-tweak, or a test config update — immediately proceed to Phase 6 (Docker Build & Test) without
-stopping to ask the user.** The user expects the full implement-then-test cycle to happen as
-one continuous flow. Pausing after code changes to ask "should I run tests now?" breaks the
-workflow and forces unnecessary back-and-forth.
+The most critical transitions are:
+1. **Run Host CI gates (`tools/host_test/`) immediately** after C++ / `spec/` changes — they compile
+   and run on the host in seconds without Docker or hardware.
+2. **Proceed immediately to Docker Build & Test (Phase 7)** after all code and test-config changes
+   are complete — do not pause to ask "should I run tests now?".
 
 The only reasons to pause before testing are:
 - You need information the user hasn't provided (e.g., target chip, Docker image location)
 - A build/compilation error requires the user's input to resolve
 - The user explicitly asked you to stop at a certain phase
 
-When multiple code files need modification, complete ALL code changes first (Phases 2–5 as
-applicable), then run the full test pipeline once. Don't test after each individual file change.
+When multiple files need modification, complete ALL code changes first (Phases 2–6 as applicable),
+run the Host CI gates, then run the Docker/hardware pipeline once.
 
 ---
 
-## Project Layout
+## Architecture Overview & Project Layout
+
+Modern ESP-DL compute operators follow a **4-layer table-driven architecture** designed for
+zero-overhead runtime dispatch, dual-core reuse, and link-time `--gc-sections` stripping:
 
 ```
-esp-dl/esp-dl/
-├── dl/module/include/dl_module_<op>.hpp   # Module layer: interface, shape inference, forward dispatch
-├── dl/module/include/dl_module_creator.hpp # Operator registry
-├── dl/base/dl_base_<op>.hpp/.cpp          # Base layer: C reference impl + ISA dispatch
-├── dl/base/isa/tie728/dl_tie728_*.S       # TIE728 SIMD (ESP32-S3)
-├── dl/base/isa/esp32p4/dl_esp32p4_*.S     # ESP32-P4 SIMD (RISC-V PIE)
+Module (dl/module/include/dl_module_<op>.hpp)
+  └─ Thin shell: deserialize(), get_output_shape(), forward() -> base::<Base>()
+       └─ Base Executor (dl/base/dl_base_<base>.hpp/.cpp)
+            └─ fill_args(), split_args() for dual-core, select_kernel(), forward_dual_core()
+                 └─ Kernel Table (dl/base/kernel/dl_<base>_kernel.hpp/.cpp)
+                      └─ ABI-locked Args + packed uint16_t key + std::lower_bound over dl_<base>_select.inc
+                           ├─ C Reference (dl/base/kernel/dl_<base>_c.hpp/.cpp): 1-arg dl_c_<dtype>_<op>(void *args)
+                           └─ PIE SIMD ASM (dl/base/isa/{tie728,esp32p4}/dl_<isa>_<base>.S): 1-arg + per-symbol .section
+```
+
+### Core Architectural Invariants (Read Before Coding)
+
+1. **Self-contained 1-arg kernel ABI (standard for new & refactored ops)**: Every newly added or
+   refactored C and PIE assembly kernel uses the exact signature `void (*)(void *args)` — identical
+   to `dl::base::dual_core_task_t`. All loops (inner SIMD, outer rows / N-D odometer, tail handling,
+   rounding/truncation) live inside the kernel so the Base layer can pass `fn` directly to
+   `dl::base::forward_dual_core(fn, &args[0], &args[1])`. (Note: legacy Conv inner PIE kernels keep
+   their 3-arg `(out, in, args)` signature and are wrapped into 1-arg `dual_core_task_t` table
+   entries via `conv_loop_pie_*` in `dl_conv_kernel.cpp`.)
+2. **ABI-locked `Args` struct**: Leading fields read by assembly MUST use fixed-width types
+   (`void *`, `int32_t`, `float`) and be locked with `#if __SIZEOF_POINTER__ == 4` +
+   `static_assert(offsetof(...))`. C++-only metadata (such as `quant_type`, op enum, alignment
+   flags used only by `select_kernel`) goes after the locked header.
+3. **Table-driven kernel selection (no scattered `#if CONFIG_PIE_*` dispatch)**: `dl_<base>_kernel.cpp`
+   packs runtime features into a `uint16_t` key and runs `std::lower_bound` over
+   `#include "dl_<base>_select.inc"`. `esp-dl/spec/rules/<base>.py` uses the **exact same bit
+   layout** to generate either the full table or a stripped subset.
+4. **Per-symbol ASM sections (mandatory for `--gc-sections`)**: Every global assembly function
+   MUST be placed in its own per-symbol section `.section .text.<symbol_name>, "ax", @progbits`
+   (or `.section .iram1.<symbol_name>, "ax", @progbits` only for small IRAM-critical scalar kernels
+   such as Xtensa/RISC-V MAC loops). Never put multiple functions into shared `.text` or shared
+   `.iram1` (that breaks linker dead-code stripping). Note that unrefactored legacy `.S` files in
+   the tree are migrated incrementally as each operator family is refactored.
+5. **Module registration lives in `spec/registry.py`, NOT `dl_module_creator.hpp/.cpp`**:
+   `dl_module_creator.cpp` is a fixed shell including generated `dl_module_includes.inc` and
+   `dl_module_register.inc`. Adding or renaming an operator means editing `esp-dl/spec/registry.py`.
+6. **Python/C++ parity enforced by Host CI**: Every base in `spec/registry.py::ALL_BASES` MUST have
+   a matching verifier `tools/host_test/strip_cases/<base>.py`. `tools/host_test/test_strip_select.py`
+   dynamically imports every base in `ALL_BASES` and fails CI if a verifier is missing.
+
+### Project Layout
+
+```
+esp-dl/esp-dl/                                 # esp-dl component directory inside repo root `esp-dl/`
+├── dl/module/include/dl_module_<op>.hpp       # Module layer: thin deserialize / shape / forward wrapper
+├── dl/module/src/dl_module_creator.cpp        # Fixed shell (DO NOT edit — generated .inc files)
+├── dl/base/dl_base_<base>.hpp/.cpp            # Base executor class: fill_args, split_args, operator()
+├── dl/base/kernel/dl_<base>_kernel.hpp/.cpp   # ABI-locked Args, packed key, dl_<base>_select.inc lookup
+├── dl/base/kernel/dl_<base>_c.hpp/.cpp        # Self-contained 1-arg C reference kernels (S8/S16/F32)
+├── dl/base/isa/tie728/dl_tie728_<base>.S      # ESP32-S3 PIE V1 (TIE728) SIMD kernels (per-symbol sections)
+├── dl/base/isa/esp32p4/dl_esp32p4_<base>.S    # ESP32-P4 & ESP32-S31 PIE V2 SIMD kernels (per-symbol sections)
+├── spec/
+│   ├── registry.py                            # Canonical ALL_MODULES, ALL_BASES, module_header()
+│   ├── rules/<base>.py                        # Kernel rules, pack_<base>_key, node feature extractor
+│   ├── resolve.py                             # .espdl -> .req.yml resolver
+│   ├── merge.py                               # Multi-.req.yml validator & union merger
+│   └── generate.py                            # Generates dl_module_*.inc & dl_<base>_select.inc
+├── cmake/strip.cmake & strip_finalize.cmake   # Two-phase compile-time stripping CMake pipeline
+esp-dl/tools/host_test/                        # Repo-root `tools/host_test/`
+├── test_strip_select.py                       # Dynamic Host CI gate across all ALL_BASES (5 compile-group targets)
+├── strip_cases/<base>.py                      # Per-base --strip & Python/C++ key parity verifier (1:1 with spec/rules/)
+└── test_conv_split.py                         # Conv::split_args white-box invariant tests
 esp-dl/tools/ops_test/
-├── config/op_cfg.toml                      # Test configurations per operator
-├── torch_ops_test.py                       # PyTorch-based test model builders
-├── onnx_ops_test.py                        # ONNX-based test model builders
-├── gen_test_cases.py                       # Generates quantized .espdl test models
-esp-dl/test_apps/esp-dl/                    # Test application (builds + runs on hardware)
+├── config/op_cfg.toml                         # Test configurations per operator
+├── torch_ops_test.py / onnx_ops_test.py       # PyTorch / ONNX test model builders
+└── gen_test_cases.py                          # Generates quantized & float32 .espdl test models
+esp-dl/test_apps/esp-dl/                       # On-device model test application
+esp-dl/test_apps/dl_pie_func/                  # Low-level PIE kernel boundary & precision unit tests
 
 esp-ppq/esp_ppq/
-├── quantization/quantizer/EspdlQuantizer.py  # Quantization config per op type
-├── parser/espdl/espdl_typedef.py              # Op set classifications
+├── quantization/quantizer/EspdlQuantizer.py   # Quantization config per op type
+├── parser/espdl/espdl_typedef.py              # Op set classifications (layout & export)
 ├── parser/espdl/export_patterns.py            # Export pattern rules (LUT, layout, fusion)
 ├── IR/base/opdef.py                           # OpSocket definitions for dispatch
-├── executor/op/torch/espdl.py                 # LUT computation backend
+└── executor/op/torch/espdl.py                 # LUT computation backend
 ```
 
 ---
 
-## Phase 1: Research & Classify the Operator
-
-Before writing any code, understand what you're building.
+## Phase 1: Research, Classify & Determine Scope
 
 ### 1.1 Read the ONNX Specification
 
 Look up the operator at `https://onnx.ai/onnx/operators/onnx__<OpName>.html`.
-Understand its inputs, outputs, attributes, broadcasting rules, and edge cases.
+Understand its inputs, outputs, attributes, broadcasting rules, axis semantics, and edge cases.
 
-### 1.2 Classify the Operator
+### 1.2 Classify the Operator (Table-Driven vs. Lightweight)
 
-The classification determines which templates and patterns to follow:
+Decide whether the operator belongs to a **table-driven Base** (recommended for all compute-heavy
+operators, multi-op families, or anything with SIMD/alignment/dtype kernel variants) or a
+**lightweight non-table Module** (shape-only ops, pure LUT activations, or trivial single-loop ops):
 
-| Category | Examples | Module Pattern | Base Pattern |
-|----------|----------|---------------|--------------|
-| **Elementwise binary** | Add, Sub, Mul, Div, Mod, Pow | `dl_module_add.hpp` | `dl_base_add.hpp/cpp` (elemwiseArgsType) |
-| **Elementwise unary** | Relu, Sigmoid, Exp, Neg, Sqrt | `dl_module_relu.hpp` | `dl_base_relu.hpp/cpp` (ArgsType) |
-| **Convolution-like** | Conv, ConvTranspose, DepthwiseConv | `dl_module_conv.hpp` | `dl_base_conv2d.hpp/cpp` |
-| **Pooling** | AveragePool, MaxPool, GlobalAveragePool | `dl_module_average_pool.hpp` | `dl_base_avg_pool2d.hpp/cpp` |
-| **Reduce** | ReduceSum, ReduceMean, ReduceMax | `dl_module_reduce_sum.hpp` | `dl_base_reduce.hpp/cpp` |
-| **Shape manipulation** | Reshape, Transpose, Flatten, Slice | `dl_module_reshape.hpp` | Typically no base layer needed |
-| **Sequence/RNN** | GRU, LSTM | `dl_module_gru.hpp` | Complex multi-step base |
-| **Activation (LUT)** | HardSwish, HardSigmoid, Tanh | `dl_module_lut.hpp` | LUT-based implementation |
+| Category | Architecture | Current In-Repo Reference |
+|----------|-------------|---------------------------|
+| **Convolution / Gemm / MatMul** | Table-driven Base (`conv`) | `dl_module_conv.hpp`, `dl_base_conv.*`, `dl_conv_kernel.*`, `spec/rules/conv.py`, `strip_cases/conv.py` |
+| **Elementwise binary** | Table-driven Base (target pattern; legacy files still in tree until refactored) | Follow `references/esp-dl-templates.md` §1 (1-arg Base + Kernel + `spec/rules/`) |
+| **Reduce / Normalization** | Table-driven Base (target pattern; legacy files still in tree until refactored) | Follow `references/esp-dl-templates.md` §1 (1-arg Base + Kernel + `spec/rules/`) |
+| **Pooling / Unary Compute** | Table-driven Base (recommended when refactoring/adding SIMD) | Follow `references/esp-dl-templates.md` §1 |
+| **Activation (LUT)** | Lightweight Module (no `.inc` kernel table) | `dl_module_lut.hpp`, `dl_module_hard_swish.hpp` |
+| **Shape manipulation** | Lightweight Module (no Base layer) | `dl_module_reshape.hpp`, `dl_module_transpose.hpp` |
 
-Read 2-3 reference implementations from the same category. The references directory at
-`references/esp-dl-templates.md` has annotated templates for each category.
+Always read `references/esp-dl-templates.md` and inspect `dl_base_conv.*` / `dl_conv_kernel.*` /
+`spec/rules/conv.py` / `tools/host_test/strip_cases/conv.py` before writing code.
 
-### 1.3 Determine Scope
+### 1.3 Determine Data-Type Scope (`int8`, `int16`, `float32`)
 
-Decide which data types to support: `int8`, `int16`, `float32`.
+**Default rule: ALL operators MUST implement `float32` unless technically impossible.**
+Float32 preserves full accuracy without quantization loss and is the fastest baseline for
+debugging computation logic and layout bugs.
 
-**Default rule: ALL operators MUST implement float32 unless technically impossible.**
-Float32 serves as the high-precision inference path — it preserves full model accuracy without
-quantization loss and is the baseline for correctness validation. Every operator that can
-accept float inputs and produce float outputs should support float32, regardless of whether
-it is "compute-heavy" or "typically run quantized". Conv, ConvTranspose, MatMul, Linear, and
-all other operators should include float32 support.
+- **Always support `float32`**: Conv, Gemm, MatMul, Elementwise arithmetic/min/max, Reduce,
+  Normalization (LayerNorm/LpNorm/RMSNorm), Pooling, Activations, RNN, Shape ops.
+- **Only exceptions**: Ops whose output semantics are inherently non-float (e.g. boolean
+  comparisons or index outputs like `ArgMax`, though comparisons may still accept float32 inputs
+  depending on ONNX semantics).
 
-**When float32 is appropriate (the vast majority of operators):**
-- Elementwise ops (Add, Sub, Mul, Relu, Sigmoid, etc.) — always
-- Reduce ops (ReduceSum, ReduceMean, etc.) — always
-- Shape ops (Reshape, Transpose, etc.) — always (dtype-agnostic)
-- Activation/LUT ops (HardSwish, Tanh, etc.) — always (float uses direct computation, not LUT)
-- Conv, ConvTranspose, MatMul, Linear — always (float32 preserves high-precision inference)
-- Pooling ops (AveragePool, MaxPool, etc.) — always
-- Sequence/RNN ops (GRU, LSTM, etc.) — always
-
-**The only exceptions where float32 may be omitted:**
-- Comparison ops (Greater, Equal, Less) — output is boolean, not a numeric tensor
-- Ops whose output dtype is inherently non-float (e.g., ArgMax returns indices)
-
-If you are unsure whether an operator should support float32, the answer is **yes, it should**.
-Only omit float32 when the operator's semantics make float input/output meaningless.
-
-Float32 implementation is generally simpler than quantized: no scale/rescale, no truncation,
-no exponent handling, and no SIMD optimization needed.
+In the table-driven architecture, `float32` is handled uniformly as a C reference row
+(`dl_c_f32_<op>`) inside `dl_<base>_select.inc` — no SIMD needed, no special-case branches in the
+Module layer.
 
 ---
 
-## Phase 2: Implement esp-dl Module Layer
+## Phase 2: Implement the Module Layer (`dl/module/include/` + `spec/registry.py`)
 
-Create `esp-dl/dl/module/include/dl_module_<op_snake>.hpp` where `<op_snake>` is the
-snake_case version of the ONNX operator name (e.g., `HardSwish` → `hard_swish`).
+Create `esp-dl/dl/module/include/dl_module_<op_snake>.hpp` (or add an alias/specialization inside
+a family header when multiple ops share one Base executor).
 
-### 2.1 Module Class Structure
+### 2.1 Thin Module Responsibilities
 
-Every operator module must:
+Keep `Module` subclasses intentionally thin:
 
-1. **Inherit from `Module`** (defined in `dl_module_base.hpp`)
-2. **Implement `get_output_shape()`** — compute output shape from input shapes
-3. **Implement `forward()`** — dispatch to the correct typed `forward_template<T>()`
-4. **Implement `forward_template<T>()`** — get tensors from context, prepare args, call base layer
-5. **Implement static `deserialize()`** — reconstruct from FlatBuffers model
-6. **Optionally implement `forward_args()`** — for dual-core dispatch support
-7. **Optionally implement `print()`** — debug info
+1. **Inherit from `dl::module::Module`** (`#pragma once`, namespace `dl::module`).
+2. **Hold a `base::<Base>` member** initialized in the constructor with ONNX attributes and `quant_type`.
+3. **Implement `get_output_shape()`** — shape inference from `input_shapes`.
+4. **Implement `forward()`** — fetch `TensorBase *` pointers from `ModelContext` and delegate to
+   `m_base(inputs..., output, mode)`. Do **not** duplicate `forward_template<T>()`, `forward_args()`,
+   or `module_forward_dual_core()` in the Module when a Base executor class is used.
+5. **Implement static `deserialize(fbs::FbsModel *, std::string)`** — read attributes from FlatBuffers
+   and construct the module (choose `MODULE_INPLACE_CHANGED_BUFFER` vs `MODULE_NON_INPLACE` carefully
+   when input/output element sizes or broadcast patterns differ).
+6. **Implement `print()`** — concise `ESP_LOGI` summary for debugging.
 
-Key conventions:
-- Use `#pragma once` as header guard
-- Namespace: `dl::module`
-- Constructor takes `name`, `inplace`, `quant_type` at minimum
-- Additional ONNX attributes become constructor parameters and class members
-- `quant_type` dispatches to `QUANT_TYPE_SYMM_8BIT`, `QUANT_TYPE_SYMM_16BIT`, `QUANT_TYPE_FLOAT32`
+### 2.2 Register the Module in `esp-dl/spec/registry.py`
 
-See `references/esp-dl-templates.md` for full annotated templates.
+**Do NOT edit `dl_module_creator.hpp` or `dl_module_creator.cpp`.** Both `dl_module_includes.inc`
+and `dl_module_register.inc` are generated by `esp-dl/spec/generate.py` from `esp-dl/spec/registry.py`:
 
-### 2.2 Deserialization
+1. Add the PascalCase ONNX op name (matching `dl::module::<OpName>`) to `ALL_MODULES` in
+   `esp-dl/spec/registry.py` (or to `<BASE>_OP_TYPES` in `esp-dl/spec/rules/<base>.py` if it
+   belongs to a table-driven family, which is unpacked into `ALL_MODULES`).
+2. Verify `module_header(mod)` maps it to the exact header filename under `dl/module/include/`.
+   If the header name does not follow default `CamelCase -> dl_module_snake_case.hpp` (e.g. a
+   family header or acronym like `PRelu` / `MatMul`), update `module_header()` or
+   `_SPECIAL_MODULE_HEADERS`.
+3. `esp-dl/CMakeLists.txt` automatically globs `dl/base`, `dl/base/kernel`, and the target's
+   `dl/base/isa/<isa>` directories — no manual source list edits are needed unless adding a new directory.
 
-The `deserialize()` static method reads attributes from FlatBuffers:
-
-```cpp
-static Module *deserialize(fbs::FbsModel *fbs_model, std::string node_name)
-{
-    Module *op = nullptr;
-    quant_type_t quant_type;
-    fbs_model->get_operation_attribute(node_name, "quant_type", quant_type);
-
-    // Read operator-specific attributes
-    int some_attr;
-    fbs_model->get_operation_attribute(node_name, "some_attr", some_attr);
-
-    op = new MyOp(node_name.c_str(), MODULE_NON_INPLACE, quant_type, some_attr);
-    return op;
-}
-```
-
-### 2.3 Register in Creator
-
-Add the operator to `dl_module_creator.hpp` in the `register_dl_modules()` method:
-
-```cpp
-this->register_module("MyOp", MyOp::deserialize);
-```
-
-Also add the `#include "dl_module_<op_snake>.hpp"` at the top of the creator header.
-
-**→ Continue to Phase 3 if a base layer is needed, or skip to Phase 4 (esp-ppq) if this is a
-shape-only op. After all code phases are done, proceed directly to Phase 6 for testing.**
+See `references/esp-dl-templates.md` §1.1 for annotated Module templates.
 
 ---
 
-## Phase 3: Implement esp-dl Base Layer (C Reference)
+## Phase 3: Implement Base & Kernel Layers (`dl/base/` + `dl/base/kernel/`)
 
-The base layer provides the actual computation kernel. Create:
-- `esp-dl/dl/base/dl_base_<op_snake>.hpp` — declarations
-- `esp-dl/dl/base/dl_base_<op_snake>.cpp` — C reference implementation
+For any compute operator using the table-driven architecture, split the implementation cleanly into
+three pairs of files:
 
-### 3.1 Architecture
+### 3.1 Kernel ABI & Selection Table (`dl/base/kernel/dl_<base>_kernel.hpp/.cpp`)
 
-```
-Module::forward_template<T>()
-    → prepares ArgsType / elemwiseArgsType
-    → calls base::<op_function>(args)
-        → selects ISA-optimized or C reference impl
-        → executes the kernel
-```
+- Define `using <base>_fn_t = void (*)(void *args);`.
+- Define `struct <Base>Args` with assembly-visible fields first (explicit `void *`, `int32_t`,
+  `float`), locked via `#if __SIZEOF_POINTER__ == 4` and `static_assert(offsetof(...))`.
+- In `dl_<base>_kernel.cpp`:
+  - Declare target PIE symbols under `#if CONFIG_PIE_V1_BOOST` (ESP32-S3) and
+    `#elif CONFIG_PIE_V2_BOOST` (ESP32-P4 / ESP32-S31) with `extern "C"`.
+  - Define the selection row struct and table:
+    ```cpp
+    struct dl_<base>_sel_row {
+        uint16_t key;
+        void (*fn)();
+    };
 
-For elementwise binary ops, use `elemwiseArgsType<T>` and the `elemwise_loop_*d()` helpers.
-For unary ops, use `ArgsType<T>` and the `activation_shell()` helper.
-For other ops, define a custom args struct.
+    static const dl_<base>_sel_row dl_<base>_sel[] = {
+    #include "dl_<base>_select.inc"
+        {0, nullptr},
+    };
+    ```
+  - Implement `<base>_pack_key(...)` (bit-identical to Python `pack_<base>_key(...)`) and
+    `<base>_select_kernel(const <Base>Args &args)` using `std::lower_bound`.
+  - On miss, log `ESP_LOGE("<Base>", "no <Base> kernel for packed key 0x%04x ...", key, ...)` and
+    return `nullptr`.
 
-### 3.2 ISA Dispatch Pattern
+### 3.2 Self-Contained 1-Arg C Reference Kernels (`dl/base/kernel/dl_<base>_c.hpp/.cpp`)
 
-In the `.cpp` file, the implementation selection follows this pattern:
+- Implement the C reference path for `s8`, `s16`, and `f32` with the 1-arg signature
+  `void dl_c_<dtype>_<op>(void *args)` (or `inline constexpr auto` aliases to a template loop
+  function — see `references/esp-dl-templates.md` §1.3).
+- Always keep the C reference complete and exact: it serves as the runtime kernel on non-PIE chips
+  (`esp32`, `esp32s2`, `esp32c*`), the `f32` kernel on all chips, and the unaligned/non-SIMD
+  fallback where applicable.
+- **Quantization math safety**: Always use `dl::tool::shift_and_round` and `dl::tool::truncate`
+  for quantized shifts/clamping. Never write raw signed left/right shifts that can trigger C++ UB
+  on large shifts or `INT32_MIN`.
 
-```cpp
-#if CONFIG_PIE_V2_BOOST
-    impl_func = dl_esp32p4_s8_<op>_11c;  // P4 SIMD
-#elif CONFIG_PIE_V1_BOOST
-    impl_func = dl_tie728_s8_<op>_11c;   // S3 SIMD
-#else
-    impl_func = c_impl_<op>;             // C reference (always present)
-#endif
-```
+### 3.3 Base Executor Class (`dl/base/dl_base_<base>.hpp/.cpp`)
 
-The C reference implementation is the fallback and must always exist. SIMD implementations
-are added as a later optimization step.
+- Encapsulate operator attributes in a lightweight C++ class `dl::base::<Base>` with
+  `operator()(TensorBase *..., runtime_mode_t mode = RUNTIME_MODE_AUTO) const`, allowing callers
+  to invoke the Base layer directly without FlatBuffers.
+- `fill_args()`: validate shapes/dtypes, coalesce contiguous dimensions (e.g., 2D row/inner or
+  N-D odometer tables), precompute exponents/scales/strides/alignment remainders.
+- Multi-core dispatch (`#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1`):
+  - Implement `split_args(<Base>Args args[2], runtime_mode_t mode)` respecting
+    `RUNTIME_MODE_SINGLE_CORE`, `RUNTIME_MODE_MULTI_CORE`, and `RUNTIME_MODE_AUTO` (with an
+    element/row threshold so tiny tensors don't pay IPC overhead).
+  - Dispatch via `dl::base::forward_dual_core(fn, &args[0], &args[1])`.
+  - When `split_args` changes geometry/alignment of either half (e.g., Conv padding/spatial splits),
+    re-select or guarantee kernel invariance per half (and add a host white-box test like
+    `tools/host_test/test_conv_split.py`).
 
-### 3.3 Float32 Implementation Differences
+### 3.4 When to Skip the Kernel Table
 
-Float32 kernels are fundamentally simpler than int8/int16 quantized kernels because there is
-no quantization overhead. Here are the key differences:
-
-| Aspect | int8 / int16 (quantized) | float32 |
-|--------|--------------------------|---------|
-| **Arithmetic** | `tool::truncate<int32_t>(result)` — clamp to type range | Direct arithmetic, no truncation |
-| **Scale/Rescale** | Uses `args->mul_shift`, `input_scale`, `output_rescale` | Ignores these fields (exponent=0, scale=1.0) |
-| **SIMD dispatch** | ISA-specific implementations (TIE728, ESP32-P4) | C reference only — no SIMD needed |
-| **Template specialization** | Generic template handles quantization math | Explicit `template<>` specialization for `float` |
-
-**Two patterns for float implementation:**
-
-**Pattern A — Base layer with float specialization (recommended for binary/complex ops):**
-The base layer `.cpp` provides a `template<> ... <float>` specialization that does direct
-arithmetic. The module calls the same `base::op(args)` function for all types. This pattern
-keeps the module layer clean and uniform. See `dl_base_add.cpp` for example.
-
-**Pattern B — Module-level inline implementation (acceptable for simple unary ops):**
-Some simple unary ops (like ReLU) implement float32 directly in the module's `forward()`
-method without calling the base layer. This avoids creating a base-layer float overload for
-trivial operations. The float path is a simple loop over elements.
-
-```cpp
-// Pattern B example: float implemented directly in forward()
-void forward(ModelContext *context, runtime_mode_t mode)
-{
-    if (quant_type == QUANT_TYPE_SYMM_8BIT) {
-        forward_template<int8_t>(context, mode);
-    } else if (quant_type == QUANT_TYPE_SYMM_16BIT) {
-        forward_template<int16_t>(context, mode);
-    } else if (quant_type == QUANT_TYPE_FLOAT32) {
-        TensorBase *input = context->get_tensor(m_inputs_index[0]);
-        TensorBase *output = context->get_tensor(m_outputs_index[0]);
-        float *input_ptr = (float *)input->get_element_ptr();
-        float *output_ptr = (float *)output->get_element_ptr();
-        for (size_t i = 0; i < input->size; i++) {
-            output_ptr[i] = /* direct float operation on input_ptr[i] */;
-        }
-    }
-}
-```
-
-Use Pattern A when the operation has multiple broadcast variants, multi-dimensional looping,
-or dual-core dispatch. Use Pattern B only for straightforward element-by-element operations
-with a single input.
-
-See `references/esp-dl-templates.md` for complete float32 template examples.
-
-**→ Continue to Phase 4 (esp-ppq checks). Do not stop here — esp-ppq modifications and test
-configuration (Phases 4–5) are prerequisites for testing.**
+For shape-only ops (`Reshape`, `Transpose`, `Slice`) or pure LUT activations (`LUT`, `Gelu`),
+a `dl_<base>_select.inc` kernel table is unnecessary. Keep `module_base(mod)` returning `None` in
+`spec/registry.py` so only module-level stripping applies.
 
 ---
 
-## Phase 4: Determine esp-ppq Modifications
+## Phase 4: Compile-Time Strip Spec & Host Verification (`spec/` + `tools/host_test/`)
 
-Every new operator needs at least TWO checks in esp-ppq, because the export pipeline has
-two independent systems that must both recognize the operator:
+**Required for every new or refactored table-driven Base.** Skipping this breaks both full builds
+(`dl_<base>_select.inc` won't exist) and `--strip` builds.
 
-1. **Quantization system** — `quant_operation_types` determines if an op gets quantized
-2. **Layout system** — `layout_patterns` in `layout_patterns.py` handles NCHW→NHWC
-   transformation. Every operator in the graph MUST be in one of the layout pattern op sets,
-   otherwise `reset_graph_layout()` will error with "Can not reset {op_type} layout"
+### 4.1 Add `esp-dl/spec/rules/<base>.py`
 
-**Important: Float32 and esp-ppq.** When `float=True` is passed to the quantization API,
-the entire graph uses `TargetPlatform.FP32` and skips quantization entirely — the model is
-loaded from ONNX and exported directly without calling `EspdlQuantizer`. This means:
-- The two checks below are only relevant for **int8/int16 quantized** exports
-- Float32 export still runs the layout patterns and export patterns, but `InsertQuantTypePattern`
-  sets `quant_type = EspQuantType.F32` for all ops, and patterns like `ResetParamLayoutPattern`
-  and `AddLUTPattern` short-circuit when they see `quant_type == F32`
-- You do NOT need to modify esp-ppq specifically for float32 support — it's handled automatically
-- However, the operator still needs to be in a layout op set, because `reset_graph_layout()`
-  runs for both quantized and float32 exports
+Implement the standard rule-module interface (see `esp-dl/spec/rules/conv.py` and
+`references/esp-dl-templates.md` §1.5):
 
-### 4.1 Check #1: Quantization Registration
+- `OP_TYPES: tuple[str, ...]` — PascalCase ONNX op names served by this base.
+- `pack_<base>_key(...) -> int` & `pack_<base>_rule(rule) -> int` — **must match C++ bit layout exactly**.
+- `<base>_rules(target)` (or `<base>_rules(target, op_filter=None)` for multi-op families) — all
+  legal `(key, fn)` rules for the target (remember the 5 physical ISA groups in `spec.TARGET_GROUPS`:
+  `esp32` → Xtensa+MAC16, `esp32s2` → Xtensa scalar, `esp32c2`/`esp32c3`/`esp32c5`/`esp32c6` →
+  RISC-V scalar, `esp32s3` → PIE V1 `dl_tie728_*`, `esp32p4`/`esp32s31` → PIE V2 `dl_esp32p4_*`).
+- `<base>_select_rows(idf_target, active_kernels=None) -> list[tuple[int, str]]` — sorted by key,
+  rejecting duplicate/conflicting keys, optionally filtered by `active_kernels`.
+- `<base>_legal_kernels(idf_target, op=None) -> set[str]`.
+- `select_<base>_node_kernels(nd, inits, val_infos, idf_target, row_map=None) -> list[str]` —
+  predicts the exact kernel(s) a `.espdl` graph node will select at runtime.
 
-Check `EspdlQuantizer.quant_operation_types` in
-`esp-ppq/esp_ppq/quantization/quantizer/EspdlQuantizer.py`.
+### 4.2 Wire into `spec/registry.py`, `spec/generate.py`, and `spec/resolve.py`
 
-If the operator is NOT listed → add it.
+1. `esp-dl/spec/registry.py`:
+   - Add `"<base>"` to `ALL_BASES`.
+   - Include `*<BASE>_OP_TYPES` in `ALL_MODULES`.
+   - Handle `<base>` in `module_base()`, `module_legal_kernels()`, `base_legal_kernels()`, and
+     (if family header) `module_header()`.
+2. `esp-dl/spec/generate.py`:
+   - Call `<base>_select_rows(target)` inside `validate_select()`.
+   - Emit `dl_<base>_select.inc` inside `write_all_select_tables()`.
+3. `esp-dl/spec/resolve.py`:
+   - Dispatch nodes with `op_type in <BASE>_OP_TYPES` to `select_<base>_node_kernels(...)`.
 
-### 4.2 Check #2: Layout Pattern Op Set (ALWAYS required)
+### 4.3 Add Host Strip-Select Verifier (`tools/host_test/strip_cases/<base>.py`)
 
-Check `esp-ppq/esp_ppq/parser/espdl/espdl_typedef.py` — the operator MUST be in one of
-these op sets, which map to layout transformation patterns in `layout_patterns.py`:
+Create `tools/host_test/strip_cases/<base>.py` exposing `verify(tmp: pathlib.Path) -> None`:
+- Construct boundary test nodes covering every op in `OP_TYPES`, `S8`/`S16`/`F32`, aligned &
+  unaligned shapes, and all feature bits in `pack_<base>_key`.
+- Across all representative targets in `STRIP_TARGETS` (derived from `spec.TARGET_GROUPS`):
+  1. Call `select_<base>_node_kernels(...)` with `CaptureRowMap` to capture expected `(key, fn)`.
+  2. Write a `.req.yml` and run `spec/generate.py --strip` to produce a strictly stripped `dl_<base>_select.inc`.
+  3. Compile the real C++ `<base>_select_kernel` tail extracted from `dl_<base>_kernel.cpp` with
+     host `g++`, assert both packed-key equality and returned function-pointer equality for every node.
+
+`tools/host_test/test_strip_select.py` discovers `strip_cases.<base>` automatically from
+`spec.registry.ALL_BASES` — **you do NOT need to edit `test_strip_select.py`**.
+
+Run immediately on the host (takes a few seconds, no Docker needed):
+```bash
+python3 tools/host_test/test_strip_select.py --base <base>
+python3 tools/host_test/test_strip_select.py
+```
+
+---
+
+## Phase 5: Determine esp-ppq Modifications
+
+Every new operator needs at least TWO checks in `esp-ppq`, because quantization and layout
+transformation are independent systems (skip if refactoring an existing op whose `.espdl`
+schema did not change):
+
+1. **Quantization registration**: `EspdlQuantizer.quant_operation_types` in
+   `esp-ppq/esp_ppq/quantization/quantizer/EspdlQuantizer.py`.
+2. **Layout op set (ALWAYS required — for both quantized and float32 exports)**:
+   `esp-ppq/esp_ppq/parser/espdl/espdl_typedef.py`. Missing an op set entry causes
+   `reset_graph_layout()` to fail with `"Can not reset {op_type} layout"`.
 
 | Op Set in `espdl_typedef.py` | Layout Pattern | When to Use |
 |------------------------------|---------------|-------------|
-| `CONV_LAYOUT_OP_SET` | `ResetConvLayoutPattern` | Conv, Pool, DepthToSpace — ops with spatial layout |
-| `PASSIVE_LAYOUT_OP_SET` | `BypassPassiveLayoutPattern` | Activations (Relu, Sigmoid...) + Math (Exp, Log...) — pass through layout |
-| `ADD_LIKE_OP_SET` | `BypassAddLikePattern` | Binary elementwise (Add, Sub, Mul, Div, **Mod**, Pow...) — handles shape broadcasting between two inputs |
-| `AXIS_TRANSFORM_OP_SET` | `AxisTransformPattern` | Softmax, Split, Reduce ops — transforms axis attributes |
-| `OTHER_OP_SET` | `RestoreOriginLayoutPattern` | Reshape, Transpose, Gather, GRU... — restores to original layout |
+| `CONV_LAYOUT_OP_SET` | `ResetConvLayoutPattern` | Conv, Pool, DepthToSpace — spatial layout ops |
+| `PASSIVE_LAYOUT_OP_SET` | `BypassPassiveLayoutPattern` | Activations (`ACTIVATION_OP_SET`) & unary math (`MATH_OP_SET`) |
+| `ADD_LIKE_OP_SET` | `BypassAddLikePattern` | Binary elementwise (Add, Sub, Mul, Div, Mod, Pow...) — broadcasting |
+| `AXIS_TRANSFORM_OP_SET` | `AxisTransformPattern` | Softmax, Split, Reduce, Norm ops — transforms axis attributes |
+| `OTHER_OP_SET` | `RestoreOriginLayoutPattern` | Reshape, Transpose, Gather, GRU... — restores original layout |
 
-The `BypassAddLikePattern` is particularly important for binary elementwise ops: it ensures
-that when the two inputs have different permutations (due to upstream layout changes), the
-pattern either propagates the permutation consistently or inserts a transpose to fix the
-mismatch. Without this, binary ops will produce incorrect results after layout transformation.
+Also check:
+- Special quantization rules in `create_espdl_quant_config()` (bias 32-bit `PASSIVE_INIT`, FP32 output, etc.)
+- Custom `OpSocket` in `esp-ppq/esp_ppq/IR/base/opdef.py` (heterogeneous input platforms)
+- Export patterns in `esp-ppq/esp_ppq/parser/espdl/export_patterns.py` & LUT backend in
+  `esp-ppq/esp_ppq/executor/op/torch/espdl.py`
 
-**If the operator is NOT in any op set → add it to the correct one.** Even if the operator
-is already in `quant_operation_types`, a missing op set entry will cause export failure.
-
-### 4.3 Does it need special quantization rules?
-
-Most operators use the default quantization config. Special rules are needed when:
-- **Bias input** exists (like Conv/Gemm) → set bias to 32-bit, PASSIVE_INIT
-- **Output should stay FP32** (like Softmax) → set output state to FP32
-- **Multiple hidden states** (like GRU/LSTM) → custom per-input config
-- **LUT-based activation** → ensure it's in `ACTIVATION_OP_SET` in `espdl_typedef.py`
-  and `AddLUTPattern` in `export_patterns.py` handles it
-
-### 4.4 Does it need a custom OpSocket?
-
-Most operators use `DEFAULT_SOCKET_CREATOR`. Custom sockets are needed when inputs
-have different platform requirements (e.g., Gather's index input stays FP32).
-Check `DEFAULT_SOCKET_TABLE` in `esp-ppq/esp_ppq/IR/base/opdef.py`.
-
-### 4.5 Does it need additional export pattern changes?
-
-Beyond the layout patterns above, check `export_patterns.py` for:
-- Weight repacking (Conv-like ops)
-- LUT generation (activation ops)
-- Node fusion (e.g., Conv+Relu via `FuseReluLikePattern`)
-
-### Summary: What to Check for Every New Operator
-
-| Check | File | Action |
-|-------|------|--------|
-| In `quant_operation_types`? | `EspdlQuantizer.py` | Add if missing |
-| In a layout op set? | `espdl_typedef.py` | **Always verify** — add to correct op set |
-| Special quant config? | `EspdlQuantizer.py` | Add rules in `create_espdl_quant_config()` if needed |
-| Custom OpSocket? | `IR/base/opdef.py` | Add if inputs have heterogeneous platform needs |
-| Export patterns? | `export_patterns.py` | Add if LUT/fusion/weight-layout needed |
-
-### Quick Category → Op Set Mapping
-
-| Operator Category | Add to Op Set | Why |
-|-------------------|--------------|-----|
-| Elementwise binary (Add-like) | `ADD_LIKE_OP_SET` | BypassAddLikePattern handles input shape broadcasting |
-| Elementwise unary (activation) | `ACTIVATION_OP_SET` | BypassPassiveLayoutPattern passes through layout |
-| Elementwise unary (math) | `MATH_OP_SET` | Also covered by PASSIVE_LAYOUT_OP_SET |
-| Convolution-like | `CONV_LAYOUT_OP_SET` | ResetConvLayoutPattern transforms spatial layout |
-| Reduce / Softmax-like | `REDUCE_OP_SET` or `SOFTMAX_LIKE_OP_SET` | AxisTransformPattern adjusts axis attrs |
-| Shape manipulation | `OTHER_OP_SET` | RestoreOriginLayoutPattern restores original |
-
-**→ Continue to Phase 5 to configure test cases. Test configuration is the last step before
-the actual build & test pipeline.**
+See `references/esp-ppq-checklist.md` for the full decision flowchart and code snippets.
 
 ---
 
-## Phase 5: Configure Test Cases
+## Phase 6: Configure Test Cases (`tools/ops_test/`)
 
-### 5.1 Add Test Model Builder
+### 6.1 Add Test Model Builder
 
-If PyTorch has the operator, add a test class in `tools/ops_test/torch_ops_test.py`:
+- PyTorch op available → add `class MYOP_TEST(nn.Module)` in `tools/ops_test/torch_ops_test.py`.
+- ONNX-only op → add `def MYOP_TEST(config) -> onnx.ModelProto` in `tools/ops_test/onnx_ops_test.py`.
 
-```python
-class MYOP_TEST(nn.Module):
-    def __init__(self, config):
-        super().__init__()
-        self.config = config
-        # Initialize PyTorch op from config params
-
-    def forward(self, *inputs):
-        # Compute forward pass
-        return output
-```
-
-If PyTorch doesn't have it (or ONNX-only), add a function in `tools/ops_test/onnx_ops_test.py`:
-
-```python
-def MYOP_TEST(config) -> onnx.ModelProto:
-    # Build ONNX graph using onnx.helper
-    return model
-```
-
-### 5.2 Add Test Configuration
-
-Add to `tools/ops_test/config/op_cfg.toml`:
+### 6.2 Add Test Configuration (`tools/ops_test/config/op_cfg.toml`)
 
 ```toml
 [ops_test.MyOp]
 test_func = "MYOP_TEST"
 quant_bits = ["int8", "int16", "float32"]
 package = "torch_ops_test"           # or "onnx_ops_test"
-targets = ["esp32s3", "esp32p4"]
+targets = ["esp32", "esp32s3", "esp32p4"]
 
     [[ops_test.MyOp.cfg]]
     input_shape = [1, 16, 32, 32]
-    export_name_prefix = "myop_basic_test"
-    # operator-specific parameters...
+    export_name_prefix = "myop_aligned"
 
     [[ops_test.MyOp.cfg]]
-    input_shape = [1, 3, 8, 8]
-    export_name_prefix = "myop_edge_case"
-    # different parameters for edge cases...
+    input_shape = [1, 3, 7, 11]
+    export_name_prefix = "myop_unaligned_edge"
 ```
 
-**`quant_bits` field**: Controls which quantization types to generate test cases for.
-- `"int8"` → generates `*_s8.espdl` test models (quantized to 8-bit)
-- `"int16"` → generates `*_s16.espdl` test models (quantized to 16-bit)
-- `"float32"` → generates `*_f32.espdl` test models (no quantization, direct float)
+Cover at least:
+- 16-byte aligned dimensions (SIMD fast path) AND unaligned / short-tail dimensions (`< 16` / `< 8`)
+- Small tensors (single-core path) AND large tensors exceeding dual-core `RUNTIME_MODE_AUTO` threshold
+- All attribute/axis/broadcasting/padding variants
+- Quantization edge cases (negative inputs, saturation, large/small exponents)
 
-All operators should include all three: `["int8", "int16", "float32"]`.
-Only omit `"float32"` for the rare ops where float output is meaningless (e.g., comparison ops that output boolean).
-
-Create 3-5 test configurations covering:
-- Aligned dimensions (multiples of 16 for SIMD)
-- Unaligned dimensions
-- Small and large tensors
-- Different attribute combinations
-- Edge cases specific to the operator
-
-**→ All code changes are now complete. Proceed IMMEDIATELY to Phase 6 to build and test.
-Do not stop to ask the user — go straight into the Docker build & test pipeline.**
+**→ All code changes are now complete. Proceed IMMEDIATELY to Phase 7.**
 
 ---
 
-## Phase 6: Docker Build & Test
+## Phase 7: Verification, Docker Build & Hardware Test
 
-**This phase should run automatically after any code modification — do not wait for user
-confirmation to start.** If you just completed Phases 2–5 (or any subset of them), execute
-the steps below immediately. The user expects code changes to be validated, not left untested.
+### 7.0 Step 0: Host CI Gates (ALWAYS Run First — Seconds, No Docker)
 
-All build and test commands run inside a Docker container. The Docker image
-`espdl/idf-ppq:latest` contains ESP-IDF v5.4.3, PyTorch, and esp-ppq.
+```bash
+python3 tools/host_test/test_strip_select.py
+python3 tools/host_test/test_conv_split.py   # if Conv or split logic was touched
+```
 
-### 6.1 Docker Run Template
+Fix any Python/C++ packed-key mismatch, missing kernel symbol, or missing `strip_cases/<base>.py`
+before starting any ESP-IDF build.
 
-Every Docker command uses the same base template. Define these variables first,
-then use the `DOCKER_RUN` function for all operations:
+### 7.1 Docker Run Template
+
+All ESP-IDF + `esp-ppq` builds run inside `espdl/idf-ppq:latest` (auto-built once from
+`assets/docker/Dockerfile` if missing):
 
 ```bash
 # ========== Configuration (set these once) ==========
-OP_TYPE="MyOp"                          # ONNX operator name (PascalCase)
-TARGET="esp32p4"                        # Target chip: esp32p4, esp32s3, esp32
-ESP_DL_ROOT="/path/to/esp-dl"           # esp-dl project root
-ESP_PPQ_ROOT="/path/to/esp-ppq"         # esp-ppq root (optional, for editable mode)
-ESP_DL_IMAGE="espdl/idf-ppq:latest"     # Docker image name
-SKILL_DIR="/path/to/skills/espdl-operator" # Skill base directory (the directory containing SKILL.md).
-                                          # The agent should resolve this from its skill load path.
+OP_TYPE="MyOp"                             # ONNX operator name (PascalCase)
+TARGET="esp32p4"                           # esp32p4, esp32s31, esp32s3, esp32
+ESP_DL_ROOT="/path/to/esp-dl"
+ESP_PPQ_ROOT="/path/to/esp-ppq"            # optional, for editable esp-ppq
+ESP_DL_IMAGE="espdl/idf-ppq:latest"
+SKILL_DIR="/path/to/skills/espdl-operator" # directory containing SKILL.md
 
 # ========== Auto-build Docker image if missing ==========
-# The Dockerfile lives at assets/docker/Dockerfile inside this skill's directory.
-# Building takes 20-30 min (downloads ESP-IDF + PyTorch). Only runs once.
 if ! docker image inspect "${ESP_DL_IMAGE}" > /dev/null 2>&1; then
-  echo "Docker image ${ESP_DL_IMAGE} not found. Building (this may take 20-30 minutes)..."
-  docker build -t "${ESP_DL_IMAGE}" "${SKILL_DIR}/assets/docker"
-  if [ $? -ne 0 ]; then
-    echo "ERROR: Failed to build Docker image ${ESP_DL_IMAGE}. Fix Dockerfile issues and retry."
-    return 1 2>/dev/null || exit 1
-  fi
-  echo "Docker image ${ESP_DL_IMAGE} built successfully."
+  echo "Docker image ${ESP_DL_IMAGE} not found. Building (20-30 minutes, one-time)..."
+  docker build -t "${ESP_DL_IMAGE}" "${SKILL_DIR}/assets/docker" || exit 1
 fi
 
 # ========== Docker base command builder ==========
@@ -487,85 +439,38 @@ fi
 DOCKER_PREAMBLE=". \$IDF_PATH/export.sh && ${PPQ_INSTALL}"
 ```
 
-**Important:** The auto-build block above MUST be included whenever Phase 6 commands are
-executed. It is idempotent — if the image already exists, `docker image inspect` succeeds
-instantly and the build is skipped. On first run, the build pulls `espressif/idf:v5.4.3` as
-the base image and installs PyTorch + other dependencies, which takes 20-30 minutes.
-If the build fails (e.g., network issues), the script exits early with an error message
-so subsequent Docker commands don't fail with a confusing "image not found" error.
-
-### 6.2 Step 1: Generate Test Cases
-
-Generates `.espdl` model files with embedded test values:
-
-```bash
-# Generate int8 test cases (quantized, produces *_s8.espdl)
-${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} \
-    --bits 8"
-
-# Generate int16 test cases (quantized, produces *_s16.espdl)
-${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} \
-    --bits 16"
-
-# Generate float32 test cases (no quantization, produces *_f32.espdl)
-${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} \
-    --float"
-```
-
-Note: `--bits 8` and `--bits 16` control quantized test generation. The `--float` flag
-(not `--bits 32`) triggers float32 test generation. Float32 test cases are only generated
-when `"float32"` is present in the operator's `quant_bits` in `op_cfg.toml`.
-
-### 6.3 Step 2: Build Test Application
-
-Compiles the esp-dl test app with the operator's model data:
+### 7.2 Step 1–3: Generate `.espdl` Test Cases, Build App & Generate Pytest
 
 ```bash
 ${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
+  python tools/ops_test/gen_test_cases.py \
+    --config tools/ops_test/config/op_cfg.toml \
+    --ops ${OP_TYPE} --output-path test_apps/esp-dl/models/${TARGET} \
+    --target ${TARGET} --bits 8 && \
+  python tools/ops_test/gen_test_cases.py \
+    --config tools/ops_test/config/op_cfg.toml \
+    --ops ${OP_TYPE} --output-path test_apps/esp-dl/models/${TARGET} \
+    --target ${TARGET} --bits 16 && \
+  python tools/ops_test/gen_test_cases.py \
+    --config tools/ops_test/config/op_cfg.toml \
+    --ops ${OP_TYPE} --output-path test_apps/esp-dl/models/${TARGET} \
+    --target ${TARGET} --float && \
   python test_apps/build_apps.py test_apps/esp-dl \
-    -op ${OP_TYPE} -t ${TARGET} -vv"
-```
-
-### 6.4 Step 3: Generate Pytest Script
-
-Creates the pytest file for the specific operator:
-
-```bash
-${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
+    -op ${OP_TYPE} -t ${TARGET} -vv && \
   python test_apps/esp-dl/gen_op_test.py \
     --target ${TARGET} --env ${TARGET} \
     --op_type ${OP_TYPE} \
     --pytest_file test_apps/esp-dl/pytest_espdl_op.py"
 ```
 
-### 6.5 Step 4: Flash & Run Tests on Hardware
+Note: `--float` (not `--bits 32`) generates `*_f32.espdl` when `"float32"` is in `quant_bits`.
 
-**Before flashing, always detect the serial port programmatically — never assume the device
-is disconnected or ask the user without checking first.** Run the detection command below
-and inspect the output. If it returns one or more device paths (e.g. `/dev/ttyUSB0`), the
-device IS connected — proceed directly to flashing. Only if the command returns empty output
-should you inform the user that no device was found.
+### 7.3 Step 4: Detect Serial Port, Flash & Run on Hardware
+
+**Always probe serial ports programmatically before concluding no device is connected:**
 
 ```bash
-# Step A: Detect serial port (ALWAYS run this first, don't skip)
 ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
-
-# Step B: Set the port and flash (only after Step A confirms a device exists)
 SERIAL_PORT=$(ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null | head -1)
 
 ${DOCKER_BASE} --device ${SERIAL_PORT} --group-add dialout \
@@ -575,199 +480,118 @@ ${DOCKER_BASE} --device ${SERIAL_PORT} --group-add dialout \
     --model ${OP_TYPE} -v"
 ```
 
-Common device paths on Linux: `/dev/ttyUSB0`, `/dev/ttyUSB1`, `/dev/ttyACM0`.
-If multiple ports exist, the first one (`head -1`) is usually correct for single-board setups.
-For JTAG+UART dual-port setups (common on ESP32-P4 devkits), both `/dev/ttyUSB0` and
-`/dev/ttyUSB1` may appear — the higher-numbered port is typically the UART console.
+### 7.4 Step 5: Verify Compile-Time Stripping (`CONFIG_ESPDL_COMPILE_STRIP=y`)
 
-### 6.6 Quick One-Liner (All Steps)
+Also verify that `spec/resolve.py` + `spec/generate.py --strip` resolves the generated `.espdl`
+models cleanly and produces a valid stripped build (check `build/esp-idf/<esp-dl>/dl_compile_req.yml`
+to confirm only expected modules/kernels are included and no runtime `no <Base> kernel for packed key`
+occurs).
 
-For convenience, you can chain Steps 1-3 in a single Docker run (excluding
-hardware test which needs device access):
-
-```bash
-${DOCKER_BASE} ${ESP_DL_IMAGE} bash -c "${DOCKER_PREAMBLE} && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} --bits 8 && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} --bits 16 && \
-  python tools/ops_test/gen_test_cases.py \
-    --config tools/ops_test/config/op_cfg.toml \
-    --ops ${OP_TYPE} \
-    --output-path test_apps/esp-dl/models/${TARGET} \
-    --target ${TARGET} --float && \
-  python test_apps/build_apps.py test_apps/esp-dl \
-    -op ${OP_TYPE} -t ${TARGET} -vv"
-```
-
-### 6.7 Interpreting Test Results
-
-The test framework works by:
-1. esp-ppq generates `.espdl` models with `export_test_values=True`
-2. Test inputs and expected outputs (from esp-ppq's forward pass) are embedded in `.espdl`
-3. esp-dl loads the model, runs inference with test inputs, compares against expected outputs
-4. Comparison uses `equal(output, expected, tolerance=2e-5)`, int16 allows ±1 error
-
-**Differences by quantization type:**
+### 7.5 Debugging Test Failures
 
 | Type | Model suffix | Tolerance | Common failure causes |
 |------|-------------|-----------|----------------------|
-| int8 | `*_s8.espdl` | Strict (2e-5) | Quantization config mismatch, rounding, exponent calculation |
-| int16 | `*_s16.espdl` | ±1 allowed | Similar to int8, but wider range means fewer edge cases |
-| float32 | `*_f32.espdl` | 2e-5 | Usually data layout (NCHW vs NHWC), or missing float specialization |
+| float32 | `*_f32.espdl` | 2e-5 | Computation logic bug, NCHW/NHWC layout mismatch, stride/odometer bug |
+| int8 | `*_s8.espdl` | Strict (2e-5) | Quantization config, `shift_and_round` vs truncation, overflow, alignment |
+| int16 | `*_s16.espdl` | ±1 allowed | Accumulator width (32b vs 40b/64b), exponent offset, dual-core split offset |
 
-Float32 tests are the easiest to debug because there's no quantization involved — if a float32
-test fails, the issue is almost certainly in the computation logic itself or the data layout,
-not in scale/exponent handling. Start debugging with float32 tests first.
-
-**When all tests pass on all targets: proceed to Phase 9 to update `operator_support_state.md`.**
-This is not optional — the operator documentation must stay in sync with the test config.
-Do not consider the task complete until Phase 9 is done.
-
-If tests fail, check:
-- Quantization config alignment (scale, zero-point, exponents) — int8/int16 only
-- Data layout (NCHW vs NHWC) handling — all types
-- Rounding behavior differences — int8/int16 only
-- Off-by-one in dimension calculations — all types
-- Missing `float` template specialization — float32 only
+Always debug `float32` first to isolate algorithm/layout issues from quantization issues.
 
 ---
 
-## Phase 7: SIMD Optimization (Optional)
+## Phase 8: PIE SIMD Assembly Optimization (`dl/base/isa/`)
 
-After the C reference implementation passes all tests, you can add SIMD-optimized kernels.
-This is optional and should only be done when performance matters.
+Add PIE SIMD kernels **after** the C reference passes all tests on hardware. For instruction
+encoding, QACC/ACCX/XACC usage, and scheduling details, consult the sibling skills:
+- `tools/agents/skills/esp32p4-pie-simd/SKILL.md` (ESP32-P4 & ESP32-S31 PIE V2)
+- `tools/agents/skills/esp32s3-pie-simd/SKILL.md` (ESP32-S3 TIE728 PIE V1)
 
-### 7.1 When to Add SIMD
+### 8.1 Mandatory Assembly Conventions
 
-SIMD optimization is worthwhile for:
-- Operators called frequently in inference (Conv, Add, Mul, Relu)
-- Operators with data-parallel computation patterns
-- Operators processing large tensors
+1. **One file per Base per ISA**:
+   - `esp-dl/dl/base/isa/tie728/dl_tie728_<base>.S` (ESP32-S3, `CONFIG_PIE_V1_BOOST`)
+   - `esp-dl/dl/base/isa/esp32p4/dl_esp32p4_<base>.S` (ESP32-P4 & ESP32-S31, `CONFIG_PIE_V2_BOOST`)
+   Use `.macro` to share inner/outer loop templates across ops or aligned/unaligned variants.
+2. **Per-symbol section (REQUIRED for `--gc-sections` stripping)**:
+   ```asm
+   .section .text.<symbol_name>, "ax", @progbits
+   .align 4
+   .global <symbol_name>
+   .type   <symbol_name>, @function
+   ```
+   - **NEVER** use shared `.text` for multiple exported symbols.
+   - **NEVER** use shared `.section .iram1` (IRAM is scarce; flash + cache is standard, and only tight scalar hot loops may use per-symbol `.section .iram1.<symbol_name>, "ax", @progbits`).
+3. **1-arg calling convention (`void (*)(void *args)`)**:
+   - **ESP32-S3 (TIE728 / Xtensa windowed ABI)**: `a2 = args_ptr`, prologue `entry sp, <frame>`, epilogue `retw.n`.
+   - **ESP32-P4 / ESP32-S31 (RISC-V PIE V2)**: `a0 = args_ptr`, wrap with `.option push` / `.option norvc` ... `.option pop`. Note PIE's 4-bit AR register encoding restriction (`s0, s1, a0..a5, t3..t6, s8..s11`).
+4. **Strict ABI & numerical parity**:
+   - Every struct load offset MUST match `static_assert(offsetof(...))` in `dl_<base>_kernel.hpp`.
+   - Handle aligned, unaligned, short-tail (`< 16B`), and overflow/watermark boundaries identically to the C kernel.
+   - Add or extend boundary tests in `test_apps/dl_pie_func/` when introducing non-trivial SIMD kernels.
 
-Skip SIMD for:
-- Shape manipulation ops (Reshape, Transpose) — no computation
-- Operators that are rarely the bottleneck
-- Operators with complex control flow
+### 8.2 Wiring New SIMD Symbols into the Selection Table
 
-### 7.2 SIMD Architecture Overview
+1. Declare the new `extern "C"` symbols in `dl_<base>_kernel.cpp` under `CONFIG_PIE_V1_BOOST` / `CONFIG_PIE_V2_BOOST`.
+2. Update `esp-dl/spec/rules/<base>.py` so the target's `_isa_prefix` / rule generator emits the new symbol name.
+3. Re-run `python3 tools/host_test/test_strip_select.py --base <base>` to verify parity across all 5 compile groups.
+4. Re-run Phase 7 on ESP32-S3 and ESP32-P4 hardware (and ESP32 for C fallback).
 
-- **ESP32-S3 (TIE728)**: Xtensa SIMD with 128-bit SIMD registers (Q registers),
-  instructions like `EE.VLD.128.IP`, `EE.VRELU.S8`, `EE.VSMULAS.S8.QACC`
-- **ESP32-P4**: RISC-V with PIE vector extension, similar 128-bit operations
-
-Assembly files go in:
-- `dl/base/isa/tie728/dl_tie728_<dtype>_<op>.S`
-- `dl/base/isa/esp32p4/dl_esp32p4_<dtype>_<op>.S`
-
-### 7.3 SIMD Implementation Steps
-
-1. Study a similar operator's SIMD code from the same category
-2. Write the assembly function with the naming convention:
-   - `dl_tie728_s8_<op>_11c` — aligned, int8, TIE728
-   - `dl_tie728_s8_unaligned_<op>_11c` — unaligned variant
-   - `dl_esp32p4_s8_<op>_11c` — aligned, int8, ESP32-P4
-3. Declare the function in the base layer header with `extern "C"`
-4. Update the ISA dispatch in `dl_base_<op>.cpp` to use the SIMD function
-5. Rerun all tests to ensure correctness
-
-### 7.4 Important SIMD Conventions
-
-- Do NOT use `.section .iram1` — this forces the function into IRAM which is a scarce
-  resource on ESP chips. IRAM is needed for interrupt handlers and critical system code.
-  Let the linker place functions in flash by default; use `.text` section only.
-  (You may see `.section .iram1` in some older files, but it's being phased out.)
-- Register conventions: `a2`=output_ptr, `a3`=input_ptr, `a4`=args_struct
-- Args struct offsets must match the C struct definition exactly
-- Always handle both aligned and unaligned cases
-- Include loop unrolling for performance-critical paths
-
-See `references/esp-dl-templates.md` for SIMD template examples.
+See `references/esp-dl-templates.md` §4 for complete S3 & P4 1-arg assembly templates.
 
 ---
 
-## Phase 8: Alignment Verification
+## Phase 9: Alignment Verification & Documentation Updates (REQUIRED)
 
-The alignment between esp-dl and esp-ppq is verified through the test framework:
+### 9.1 Alignment Verification
 
-1. **esp-ppq side**: `export_test_values=True` in `gen_test_cases.py` causes the quantized
-   forward pass results to be embedded in the `.espdl` model file
-2. **esp-dl side**: `Model::test()` in `dl_model_base.cpp` loads these values, runs inference,
-   and compares outputs
+`Model::test()` in `dl_model_base.cpp` compares esp-dl inference outputs against embedded
+`esp-ppq` reference values (`export_test_values=True`). If alignment fails, verify:
+- `espdl_typedef.py` layout op-set assignment matches esp-dl's layout expectations
+- Exponent / requantization math matches `esp-ppq` (and uses `tool::shift_and_round`)
+- LUT generation in `executor/op/torch/espdl.py` matches `dl_module_lut.hpp`
 
-If alignment fails after all individual steps pass:
-- Check that `espdl_typedef.py` op set classification matches esp-dl's behavior
-- Verify quantization exponent calculation matches esp-dl's requantize logic
-- For LUT ops, ensure the LUT computation in `executor/op/torch/espdl.py` matches
-- Check layout annotations in the export process
+### 9.2 Required Documentation Sync
 
----
+Do **not** consider the task complete until documentation is updated:
 
-## Phase 9: Update Operator Support State (REQUIRED)
-
-**This phase is mandatory — execute it immediately after all tests pass.** The operator is
-not considered fully delivered until `operator_support_state.md` reflects the new operator.
-Skipping this step leaves the public documentation out of sync with the actual capabilities.
-
-The script `tools/ops_test/gen_ops_markdown.py` reads `op_cfg.toml` and produces a markdown
-table listing each operator with its supported quantization types and restrictions. The generated
-file `operator_support_state.md` lives in the esp-dl root directory and serves as the public
-reference for which operators are available.
-
-Run from the esp-dl project root (this can run outside Docker — it only reads `op_cfg.toml`):
-
-```bash
-cd ${ESP_DL_ROOT}
-uv run --with toml --with tabulate \
-  python tools/ops_test/gen_ops_markdown.py \
-    -c tools/ops_test/config/op_cfg.toml \
-    -o .
-```
-
-After running, verify the diff looks correct — the new operator should appear in the table
-with the right quantization type checkmarks and any restrictions you configured in `op_cfg.toml`.
-Show the user the relevant diff so they can confirm the documentation update.
+1. **Regenerate `operator_support_state.md`** (whenever `op_cfg.toml` or supported dtypes change):
+   ```bash
+   cd ${ESP_DL_ROOT}
+   uv run --with toml --with tabulate \
+     python tools/ops_test/gen_ops_markdown.py \
+       -c tools/ops_test/config/op_cfg.toml \
+       -o .
+   ```
+2. **Update `docs/zh_CN/tutorials/how_to_strip_operators.rst`** (whenever a new table-driven Base
+   is added to `ALL_BASES`): update the covered bases list, generated `dl_<base>_select.inc` list,
+   and `bases.<base>` documentation.
 
 ---
 
 ## Quick Reference: Complete Checklist
 
-For a new operator `MyOp`:
+### esp-dl Module, Base & Kernel files:
+- [ ] `esp-dl/dl/module/include/dl_module_<op>.hpp` — Thin Module class (`deserialize`, `get_output_shape`, `forward` delegating to `base::<Base>`)
+- [ ] `esp-dl/dl/base/kernel/dl_<base>_kernel.hpp/.cpp` — ABI-locked `Args` (`static_assert`), `pack_key`, `#include "dl_<base>_select.inc"`, `std::lower_bound`
+- [ ] `esp-dl/dl/base/kernel/dl_<base>_c.hpp/.cpp` — Self-contained 1-arg C reference kernels (`s8`, `s16`, `f32`)
+- [ ] `esp-dl/dl/base/dl_base_<base>.hpp/.cpp` — Base executor (`fill_args`, dual-core `split_args`, `forward_dual_core`)
+- [ ] `esp-dl/dl/base/isa/tie728/dl_tie728_<base>.S` — S3 PIE V1 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
+- [ ] `esp-dl/dl/base/isa/esp32p4/dl_esp32p4_<base>.S` — P4/S31 PIE V2 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
 
-### esp-dl files to create/modify:
-- [ ] `esp-dl/dl/module/include/dl_module_<op>.hpp` — Module class (NEW)
-- [ ] `esp-dl/dl/base/dl_base_<op>.hpp` — Base layer header (NEW, if computation needed)
-- [ ] `esp-dl/dl/base/dl_base_<op>.cpp` — Base layer impl (NEW, if computation needed)
-- [ ] `esp-dl/dl/module/include/dl_module_creator.hpp` — Register deserialize (MODIFY)
-- [ ] `tools/ops_test/torch_ops_test.py` or `onnx_ops_test.py` — Test builder (MODIFY)
-- [ ] `tools/ops_test/config/op_cfg.toml` — Test config (MODIFY)
+### Compile-time strip spec & Host CI gate:
+- [ ] `esp-dl/spec/registry.py` — Register module in `ALL_MODULES` (+ `ALL_BASES` / `module_base` / `module_header` / `*_legal_kernels`)
+- [ ] `esp-dl/spec/rules/<base>.py` — Rules, `pack_<base>_key`, `<base>_select_rows`, `select_<base>_node_kernels`
+- [ ] `esp-dl/spec/generate.py` & `esp-dl/spec/resolve.py` — Wire table generation and `.espdl` node kernel resolution
+- [ ] `tools/host_test/strip_cases/<base>.py` — Host `--strip` & Python/C++ key parity verifier (`verify(tmp)`)
+- [ ] Pass `python3 tools/host_test/test_strip_select.py` (all bases × 5 compile groups: esp32 / esp32s2 / esp32c2 / esp32s3 / esp32p4)
 
-### esp-ppq files to verify/modify (Phase 4 checks — ALWAYS do both):
-- [ ] `esp_ppq/quantization/quantizer/EspdlQuantizer.py` — Verify op is in `quant_operation_types` (add if missing)
-- [ ] `esp_ppq/parser/espdl/espdl_typedef.py` — **Verify op is in correct layout op set** (add if missing — export WILL fail otherwise)
-- [ ] `esp_ppq/quantization/quantizer/EspdlQuantizer.py` — Special quant rules in `create_espdl_quant_config()` (if needed)
-- [ ] `esp_ppq/parser/espdl/export_patterns.py` — Export patterns: LUT, fusion, weight layout (if needed)
-- [ ] `esp_ppq/IR/base/opdef.py` — Custom OpSocket (if needed)
+### esp-ppq (for new ops or schema changes):
+- [ ] `esp_ppq/quantization/quantizer/EspdlQuantizer.py` — `quant_operation_types` (+ `create_espdl_quant_config()` if special)
+- [ ] `esp_ppq/parser/espdl/espdl_typedef.py` — Correct layout op set (**required even for float32**)
+- [ ] `esp_ppq/parser/espdl/export_patterns.py` / `IR/base/opdef.py` / `executor/op/torch/espdl.py` (if needed)
 
-### SIMD files (optional optimization):
-- [ ] `esp-dl/dl/base/isa/tie728/dl_tie728_<dtype>_<op>.S` — TIE728 assembly
-- [ ] `esp-dl/dl/base/isa/esp32p4/dl_esp32p4_<dtype>_<op>.S` — P4 assembly
-- [ ] `esp-dl/dl/base/dl_base_<op>.cpp` — Update ISA dispatch
-
-### Validation:
-- [ ] Docker: generate int8 test cases (`--bits 8`)
-- [ ] Docker: generate int16 test cases (`--bits 16`)
-- [ ] Docker: generate float32 test cases (`--float`)
-- [ ] Docker: build test app (build_apps.py)
-- [ ] Docker: flash and run tests (pytest)
-- [ ] All test cases pass for all target platforms and all quantization types (int8, int16, float32)
-
-### Documentation (REQUIRED — do not skip):
-- [ ] Run `gen_ops_markdown.py` to regenerate `operator_support_state.md` (`uv run --with toml --with tabulate python tools/ops_test/gen_ops_markdown.py -c tools/ops_test/config/op_cfg.toml -o .`)
-- [ ] Verify the diff shows the new operator with correct quantization type checkmarks
+### Tests & Documentation:
+- [ ] `tools/ops_test/torch_ops_test.py` or `onnx_ops_test.py` + `tools/ops_test/config/op_cfg.toml`
+- [ ] Docker: generate `--bits 8`, `--bits 16`, `--float` test cases, build app, run hardware `pytest` across targets
+- [ ] Verify `CONFIG_ESPDL_COMPILE_STRIP=y` stripped build
+- [ ] Regenerate `operator_support_state.md` and update `docs/zh_CN/tutorials/how_to_strip_operators.rst` (if new Base added)

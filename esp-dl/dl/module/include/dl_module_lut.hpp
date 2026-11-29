@@ -153,5 +153,8 @@ private:
         int bits = 8;
     };
 };
+
+using Gelu = LUT;
+
 } // namespace module
 } // namespace dl

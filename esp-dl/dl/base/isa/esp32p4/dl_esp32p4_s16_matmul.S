@@ -6,7 +6,7 @@
 #define VLDBC_16_STEP 2
 #endif
 
-    .text
+    .section .text.dl_esp32p4_s16_matmul_kn, "ax", @progbits
     .global dl_esp32p4_s16_matmul_kn
     .type dl_esp32p4_s16_matmul_kn, @function
     .balign 4

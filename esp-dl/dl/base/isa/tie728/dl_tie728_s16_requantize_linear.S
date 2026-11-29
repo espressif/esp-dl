@@ -1,7 +1,7 @@
 #include "dl_tie728_s16.S"
 
 
-    .text
+    .section .text.dl_tie728_s16_s16_requantize_linear, "ax", @progbits
     .align 4
     .global dl_tie728_s16_s16_requantize_linear
     .type   dl_tie728_s16_s16_requantize_linear, @function
@@ -78,7 +78,7 @@ dl_tie728_s16_s16_requantize_linear:
 
 
 
-    .text
+    .section .text.dl_tie728_s16_s8_requantize_linear, "ax", @progbits
     .align 4
     .global dl_tie728_s16_s8_requantize_linear
     .type   dl_tie728_s16_s8_requantize_linear, @function

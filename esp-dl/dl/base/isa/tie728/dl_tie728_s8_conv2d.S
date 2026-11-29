@@ -1,4 +1,3 @@
-#include "dl_compile_config.h"
 #include "dl_tie728_s8.S"
 
 ############################################################################################################################################################
@@ -66,16 +65,15 @@
 ####
 ############################################################################################################################################################
 .macro tie728_s8_conv2d_11cn_load_args args filter_ptr c_div_x_1 n_rs3
-    l32i \n_rs3,          \args,  96  // output_channel_div_8
-    l32i \filter_ptr,     \args,  48  // filter
-    l32i \c_div_x_1,      \args, 100  // input_channel / x - 1
+    l32i \n_rs3, \args,  48  // output_channel_div_8
+    l32i \filter_ptr, \args,   0  // filter
+    l32i \c_div_x_1, \args, 40  // input_channel / x - 1
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_11CN
+    .section .text.dl_tie728_s8_conv2d_11cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_11cn
     .type   dl_tie728_s8_conv2d_11cn, @function
     # .section .iram1
@@ -100,9 +98,10 @@ dl_tie728_s8_conv2d_11cn:
     # a15: moving_input_ptr
     tie728_s8_conv2d_11cn_load_args a4, a5, a6, a7
 
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L11cn_per_channel
+    l32i a11, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a15, a4, 28 # mac_shift_ptr
+    bnez a15, .L11cn_per_channel
 
 
 .L11cn_per_layer:
@@ -137,7 +136,7 @@ dl_tie728_s8_conv2d_11cn:
 
 
 .L11cn_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a11, .L11cn_per_channel_no_bias_loop
 
@@ -167,13 +166,11 @@ dl_tie728_s8_conv2d_11cn:
         addi a7, a7, -1
     bnez a7, .L11cn_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_11CN_RELU
+    .section .text.dl_tie728_s8_conv2d_11cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_11cn_relu
     .type   dl_tie728_s8_conv2d_11cn_relu, @function
     # .section .iram1
@@ -198,12 +195,13 @@ dl_tie728_s8_conv2d_11cn_relu:
     # a15: moving_input_ptr
     tie728_s8_conv2d_11cn_load_args a4, a5, a6, a7
 
-    l32i a12, a4, 76  # activation_alpha
-    l32i a13, a4, 84  # activation_shift
+    movi a12, 0  # activation_alpha
+    movi a13, 0  # activation_shift
 
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L11cn_relu_per_channel
+    l32i a11, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a15, a4, 28 # mac_shift_ptr
+    bnez a15, .L11cn_relu_per_channel
 
 
 .L11cn_relu_per_layer:
@@ -240,7 +238,7 @@ dl_tie728_s8_conv2d_11cn_relu:
 
 
 .L11cn_relu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a11, .L11cn_relu_per_channel_no_bias_loop
 
@@ -272,112 +270,9 @@ dl_tie728_s8_conv2d_11cn_relu:
         addi a7, a7, -1
     bnez a7, .L11cn_relu_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_11CN_PRELU
-    .align 4
-    .text
-    .global dl_tie728_s8_conv2d_11cn_prelu
-    .type   dl_tie728_s8_conv2d_11cn_prelu, @function
-    # .section .iram1
-dl_tie728_s8_conv2d_11cn_prelu:
-    .align 4
-    entry sp, 128
-
-    # a2: int8_t *output_ptr
-    # a3: int8_t *input_ptr
-    # a4: void *args
-
-    # a5: int8_t *filter_ptr
-    # a6: c_div_x_1
-    # a7: n_rs3
-    # a8: mac_shift
-    # a9:
-    # a10:
-    # a11: bias_ptr
-    # a12: activation_alpha
-    # a13: activation_shift
-    # a14:
-    # a15: moving_input_ptr
-    tie728_s8_conv2d_11cn_load_args a4, a5, a6, a7
-
-    l32i a12, a4, 80  # activation_alpha_ptr
-    l32i a13, a4, 84  # activation_shift
-
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L11cn_prelu_per_channel
-
-
-.L11cn_prelu_per_layer:
-
-    beqz a11, .L11cn_prelu_per_layer_no_bias_loop
-
-    .L11cn_prelu_per_layer_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_128b_vector_bias a11
-        tie728_s8_conv2d_11c16 q0, a15, q1, q2, a5, a6
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L11cn_prelu_per_layer_bias_loop
-    retw
-
-
-    .L11cn_prelu_per_layer_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_11c16 q0, a15, q1, q2, a5, a6
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L11cn_prelu_per_layer_no_bias_loop
-    retw
-
-
-.L11cn_prelu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
-
-    beqz a11, .L11cn_prelu_per_channel_no_bias_loop
-
-    .L11cn_prelu_per_channel_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_11c16 q0, a15, q1, q2, a5, a6
-        # tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        # tie728_s8_conv2d_bias_prelu q0, q1, a11, q2, a12, a13
-        tie728_s8_conv2d_per_channel_with_bias_result q0, q1, a8, a11, a15, q2
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L11cn_prelu_per_channel_bias_loop
-    retw
-
-
-    .L11cn_prelu_per_channel_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_11c16 q0, a15, q1, q2, a5, a6
-        tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L11cn_prelu_per_channel_no_bias_loop
-    retw
-#endif
 
 
 
@@ -1027,15 +922,25 @@ dl_tie728_s8_conv2d_11cn_prelu:
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_UNALIGNED_CONV2D_11CN
+    .section .text.dl_tie728_s8_unaligned_conv2d_11cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_conv2d_11cn
     .type   dl_tie728_s8_unaligned_conv2d_11cn, @function
     # .section .iram1
 dl_tie728_s8_unaligned_conv2d_11cn:
     .align 4
     entry sp, 128
+    movi a13, -1
+    j .Lu11cn_entry
+
+    .align 4
+    .global dl_tie728_s8_unaligned_conv2d_11cn_relu
+    .type   dl_tie728_s8_unaligned_conv2d_11cn_relu, @function
+dl_tie728_s8_unaligned_conv2d_11cn_relu:
+    .align 4
+    entry sp, 128
+    movi a13, 0
+.Lu11cn_entry:
 
     # a2: int8_t *output_ptr
     # a3: int8_t *input_ptr
@@ -1054,18 +959,13 @@ dl_tie728_s8_unaligned_conv2d_11cn:
     # a15: moving_input_ptr
 
     tie728_s8_conv2d_11cn_load_args a4, a5, a6, a7
-    # l32i a7, a4,  96  // output_channel_div_8
-    # l32i a5, a4,  48  // filter
-    # l32i a6, a4, 100  // input_channel / x - 1
-    l32i a9, a4, 136  # c_remainder: c % 16
+    l32i a9, a4, 44  # c_remainder: c % 16
 
 
 
-    l32i a8,  a4, 64  // mac_shift
-    l32i a11, a4, 68  // bias
-    #l32i a12, a4, 76  // activation_alpha
-    l32i a13, a4, 84  // activation_shift
-    l32i a12, a4, 80  // activation_alpha_ptr
+    l32i a8, a4, 20  // mac_shift
+    l32i a11, a4, 24  // bias
+    movi a12, 0  // activation_alpha_ptr
 
 
     tie728_s8_unaligned_conv2d_operation_type a10, a8, a11, a13, a12, a4
@@ -1142,7 +1042,7 @@ dl_tie728_s8_unaligned_conv2d_11cn:
     # handle the n remainder
     # s16i a10, a1, 0
     EE.MOVI.32.Q q7, a10, 0 # store operation type in q7[0]
-    l32i a10, a4, 140  # n % 16 remainder_n
+    l32i a10, a4, 52  # n % 16 remainder_n
     beqz a10, .Lu11cn_end
 
 
@@ -1171,7 +1071,6 @@ dl_tie728_s8_unaligned_conv2d_11cn:
 .Lu11cn_end:
 
     retw
-#endif
 
 
 
@@ -1226,18 +1125,17 @@ dl_tie728_s8_unaligned_conv2d_11cn:
 
 
 .macro tie728_s8_conv2d_hwcn_load_args args filter_ptr c_div_x_1  n_rs3 dilation_x_offset dilation_y_offset
-    l32i \n_rs3,          \args,  96  // output_channel_div_8
-    l32i \filter_ptr,     \args,  48  // filter
-    l32i \c_div_x_1,      \args, 100  // input_channel / x - 1
-    l32i \dilation_x_offset, \args, 108  // input dilation x offset
-    l32i \dilation_y_offset, \args, 112  // input dilation y offset
+    l32i \n_rs3, \args,  48  // output_channel_div_8
+    l32i \filter_ptr, \args,   0  // filter
+    l32i \c_div_x_1, \args, 40  // input_channel / x - 1
+    l32i \dilation_x_offset, \args, 56  // input dilation x offset
+    l32i \dilation_y_offset, \args, 60  // input dilation y offset
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_33CN
+    .section .text.dl_tie728_s8_conv2d_33cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_33cn
     .type   dl_tie728_s8_conv2d_33cn, @function
     # .section .iram1
@@ -1262,9 +1160,10 @@ dl_tie728_s8_conv2d_33cn:
     # a15: moving_input_ptr
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
 
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L33cn_per_channel
+    l32i a11, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a15, a4, 28 # mac_shift_ptr
+    bnez a15, .L33cn_per_channel
 
 
 .L33cn_per_layer:
@@ -1299,7 +1198,7 @@ dl_tie728_s8_conv2d_33cn:
 
 
 .L33cn_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a11, .L33cn_per_channel_no_bias_loop
 
@@ -1329,13 +1228,11 @@ dl_tie728_s8_conv2d_33cn:
         addi a7, a7, -1
     bnez a7, .L33cn_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_33CN_RELU
+    .section .text.dl_tie728_s8_conv2d_33cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_33cn_relu
     .type   dl_tie728_s8_conv2d_33cn_relu, @function
     # .section .iram1
@@ -1360,12 +1257,13 @@ dl_tie728_s8_conv2d_33cn_relu:
     # a15: moving_input_ptr
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
 
-    l32i a12, a4, 76  # activation_alpha
-    l32i a13, a4, 84  # activation_shift
+    movi a12, 0  # activation_alpha
+    movi a13, 0  # activation_shift
 
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L33cn_relu_per_channel
+    l32i a11, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a15, a4, 28 # mac_shift_ptr
+    bnez a15, .L33cn_relu_per_channel
 
 
 .L33cn_relu_per_layer:
@@ -1402,7 +1300,7 @@ dl_tie728_s8_conv2d_33cn_relu:
 
 
 .L33cn_relu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a11, .L33cn_relu_per_channel_no_bias_loop
 
@@ -1434,112 +1332,9 @@ dl_tie728_s8_conv2d_33cn_relu:
         addi a7, a7, -1
     bnez a7, .L33cn_relu_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_33CN_PRELU
-    .align 4
-    .text
-    .global dl_tie728_s8_conv2d_33cn_prelu
-    .type   dl_tie728_s8_conv2d_33cn_prelu, @function
-    # .section .iram1
-dl_tie728_s8_conv2d_33cn_prelu:
-    .align 4
-    entry sp, 128
-
-    # a2: int8_t *output_ptr
-    # a3: int8_t *input_ptr
-    # a4: void *args
-
-    # a5: int8_t *filter_ptr
-    # a6: c_div_x_1
-    # a7: n_rs3
-    # a8: mac_shift
-    # a9: input dilation x offset
-    # a10: input dilation y offset
-    # a11: bias_ptr
-    # a12: activation_alpha
-    # a13: activation_shift
-    # a14:
-    # a15: moving_input_ptr
-    tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
-
-    l32i a12, a4, 80  # activation_alpha_ptr
-    l32i a13, a4, 84  # activation_shift
-
-    l32i a11, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    blti a8, 0, .L33cn_prelu_per_channel
-
-
-.L33cn_prelu_per_layer:
-
-    beqz a11, .L33cn_prelu_per_layer_no_bias_loop
-
-    .L33cn_prelu_per_layer_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_128b_vector_bias a11
-        tie728_s8_conv2d_33c16 q0, q1, q2, a15, a5, a6, a9, a10
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L33cn_prelu_per_layer_bias_loop
-    retw
-
-
-    .L33cn_prelu_per_layer_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_33c16 q0, q1, q2, a15, a5, a6, a9, a10
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L33cn_prelu_per_layer_no_bias_loop
-    retw
-
-
-.L33cn_prelu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
-
-    beqz a11, .L33cn_prelu_per_channel_no_bias_loop
-
-    .L33cn_prelu_per_channel_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_33c16 q0, q1, q2, a15, a5, a6, a9, a10
-        # tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        # tie728_s8_conv2d_bias_prelu q0, q1, a11, q2, a12, a13
-        tie728_s8_conv2d_per_channel_with_bias_result q0, q1, a8, a11, a15, q2
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L33cn_prelu_per_channel_bias_loop
-    retw
-
-
-    .L33cn_prelu_per_channel_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_33c16 q0, q1, q2, a15, a5, a6, a9, a10
-        tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        tie728_s8_conv2d_prelu q0, q2, a12, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .L33cn_prelu_per_channel_no_bias_loop
-    retw
-#endif
 
 
 
@@ -1618,15 +1413,25 @@ dl_tie728_s8_conv2d_33cn_prelu:
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_UNALIGNED_CONV2D_33CN
+    .section .text.dl_tie728_s8_unaligned_conv2d_33cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_conv2d_33cn
     .type   dl_tie728_s8_unaligned_conv2d_33cn, @function
     # .section .iram1
 dl_tie728_s8_unaligned_conv2d_33cn:
     .align 4
     entry sp, 128
+    movi a13, -1
+    j .Lu33cn_entry
+
+    .align 4
+    .global dl_tie728_s8_unaligned_conv2d_33cn_relu
+    .type   dl_tie728_s8_unaligned_conv2d_33cn_relu, @function
+dl_tie728_s8_unaligned_conv2d_33cn_relu:
+    .align 4
+    entry sp, 128
+    movi a13, 0
+.Lu33cn_entry:
 
     # a2: int8_t *output_ptr
     # a3: int8_t *input_ptr
@@ -1646,18 +1451,14 @@ dl_tie728_s8_unaligned_conv2d_33cn:
     # a15: moving_input_ptr
 
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
-    # l32i a7, a4,  96  // output_channel_div_8
-    # l32i a5, a4,  48  // filter
-    # l32i a6, a4, 100  // input_channel / x - 1
 
-    l32i a8,  a4, 64  // mac_shift
-    l32i a11, a4, 68  // bias
-    #l32i a12, a4, 76  // activation_alpha
-    l32i a13, a4, 84  // activation_shift
-    l32i a12, a4, 80  // activation_alpha_ptr
+    l32i a8, a4, 20  // mac_shift
+    l32i a11, a4, 24  // bias
+    movi a12, 0  // activation_alpha_ptr
 
     tie728_s8_unaligned_conv2d_operation_type a14, a8, a11, a13, a12, a4
     EE.MOVI.32.Q q7, a14, 0  # operation_type q7[0]
+    EE.MOVI.32.Q q7, a13, 3  # activation_shift q7[3]
 
     beqz a7, .Lu33cn_loop_end # output_channel < 16
 
@@ -1665,7 +1466,7 @@ dl_tie728_s8_unaligned_conv2d_33cn:
     rur.sar_byte a14
 
     bgez a13, .Lu33cn_act
-        l32i a13, a4, 136  # c_remainder: c % 16, replace activation_shift
+        l32i a13, a4, 44  # c_remainder: c % 16, replace activation_shift
         EE.MOVI.32.A q7, a12, 0  # operation_type, replace activation_alpha
 
         beqi a14, 0, .Lu33cn_loop0
@@ -1740,11 +1541,11 @@ dl_tie728_s8_unaligned_conv2d_33cn:
             beqz a11, .Lu33cn_act_loop_no_bias
                 tie728_s8_conv2d_128b_vector_bias a11
             .Lu33cn_act_loop_no_bias:
-            l32i a13, a4, 136  # c_remainder: c % 16, replace activation_shift
+            l32i a13, a4, 44  # c_remainder: c % 16, replace activation_shift
             tie728_s8_conv2d_3_3_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a9, a10, a13, a14
 
             EE.MOVI.32.A q7, a14, 0 # operation_type
-            l32i a13, a4, 84  # activation_shift
+            movi a13, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a14, q0, a8, a11, a12, a13, a15, q1, q2
 
             #store to unaligned address
@@ -1763,11 +1564,11 @@ dl_tie728_s8_unaligned_conv2d_33cn:
             beqz a11, .Lu33cn_act_loop0_no_bias
                 tie728_s8_conv2d_128b_vector_bias a11
             .Lu33cn_act_loop0_no_bias:
-            l32i a13, a4, 136  # c_remainder: c % 16, replace activation_shift
+            l32i a13, a4, 44  # c_remainder: c % 16, replace activation_shift
             tie728_s8_conv2d_3_3_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a9, a10, a13, a14
 
             EE.MOVI.32.A q7, a14, 0 # operation_type
-            l32i a13, a4, 84  # activation_shift
+            movi a13, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a14, q0, a8, a11, a12, a13, a15, q1, q2
 
             EE.VST.128.IP q0, a2, 16
@@ -1785,11 +1586,11 @@ dl_tie728_s8_unaligned_conv2d_33cn:
             beqz a11, .Lu33cn_act_loop8_no_bias
                 tie728_s8_conv2d_128b_vector_bias a11
             .Lu33cn_act_loop8_no_bias:
-            l32i a13, a4, 136  # c_remainder: c % 16, replace activation_shift
+            l32i a13, a4, 44  # c_remainder: c % 16, replace activation_shift
             tie728_s8_conv2d_3_3_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a9, a10, a13, a14
 
             EE.MOVI.32.A q7, a14, 0 # operation_type
-            l32i a13, a4, 84  # activation_shift
+            movi a13, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a14, q0, a8, a11, a12, a13, a15, q1, q2
 
             #store to unaligned address
@@ -1803,13 +1604,13 @@ dl_tie728_s8_unaligned_conv2d_33cn:
 
 
     # handle the n remainder
-    l32i a13, a4, 140  # n % 16 remainder_n
+    l32i a13, a4, 52  # n % 16 remainder_n
     beqz a13, .Lu33cn_end
 
-    l32i a14, a4, 84  # activation_shift
+    EE.MOVI.32.A q7, a14, 3  # activation_shift
 
     bgez a14, .Lu33cn_n_act
-        l32i a12, a4, 136  # c_remainder: c % 16, replace activation_shift
+        l32i a12, a4, 44  # c_remainder: c % 16, replace activation_shift
         # n_remainder
         .Lu33cn_n_loop:
             mov a15, a3    # reload input_ptr
@@ -1842,10 +1643,10 @@ dl_tie728_s8_unaligned_conv2d_33cn:
             .Lu33cn_n_act_loop_no_bias:
 
             # complete one n in ACCX
-            l32i a13, a4, 136  # c_remainder: c % 16, replace activation_shift
+            l32i a13, a4, 44  # c_remainder: c % 16, replace activation_shift
             tie728_s8_conv2d_3_3_c_n_remainder q0, q1, q2, a15, q3, q4, q5, a5, a6, a9, a10, a13, a14, a7
 
-            l32i a13, a4, 84  # activation_shift
+            movi a13, 0  # activation_shift
             tie728_s8_conv2d_1_1_n_remainder_result q7, a7, a2, a8, a11, a12, a13, a14, q0
 
             EE.MOVI.32.A q6, a13, 0 # remainder_n in q6[0]
@@ -1857,7 +1658,6 @@ dl_tie728_s8_unaligned_conv2d_33cn:
 .Lu33cn_end:
 
     retw
-#endif
 
 
 
@@ -1878,12 +1678,12 @@ dl_tie728_s8_unaligned_conv2d_33cn:
     # filter_h
     # filter_w
 
-    l32i \filter_w,          \args,  56  # filter_width
+    l32i \filter_w, \args,   8  # filter_width
     blti \filter_w, 2, 3f
 
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     1:
-        l32i \filter_w,          \args,  56  # filter_width
+        l32i \filter_w, \args,   8  # filter_width
         2:
             tie728_s8_conv2d_11c16 \input_v0, \input_ptr, \filter_v0, \filter_v1, \filter_ptr, \c_div_x_1
             add \input_ptr, \input_ptr, \dilation_x_offset
@@ -1903,7 +1703,7 @@ dl_tie728_s8_unaligned_conv2d_33cn:
 
     # filter_w == 1
     3:
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     EE.MOVI.32.A \filter_offset_q, \filter_w, 1
     4:
         tie728_s8_conv2d_11c16 \input_v0, \input_ptr, \filter_v0, \filter_v1, \filter_ptr, \c_div_x_1
@@ -1920,9 +1720,8 @@ dl_tie728_s8_unaligned_conv2d_33cn:
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_HWCN
+    .section .text.dl_tie728_s8_conv2d_hwcn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_hwcn
     .type   dl_tie728_s8_conv2d_hwcn, @function
     # .section .iram1
@@ -1947,10 +1746,10 @@ dl_tie728_s8_conv2d_hwcn:
     # a15: moving_input_ptr
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
 
-    l32i a13, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    l32i a12, a4, 60    # filter_y_offset
-    l32i a11, a4, 144
+    l32i a13, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a12, a4, 12    # filter_y_offset
+    l32i a11, a4, 16
     EE.MOVI.32.Q q6, a12, 1 #filter_y_offset
     EE.MOVI.32.Q q6, a11, 2 #filter_n_offset
 
@@ -1986,7 +1785,7 @@ dl_tie728_s8_conv2d_hwcn:
 
 
 .Lhwcn_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a13, .Lhwcn_per_channel_no_bias_loop
 
@@ -2016,13 +1815,11 @@ dl_tie728_s8_conv2d_hwcn:
         addi a7, a7, -1
     bnez a7, .Lhwcn_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_HWCN_RELU
+    .section .text.dl_tie728_s8_conv2d_hwcn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_conv2d_hwcn_relu
     .type   dl_tie728_s8_conv2d_hwcn_relu, @function
     # .section .iram1
@@ -2047,16 +1844,16 @@ dl_tie728_s8_conv2d_hwcn_relu:
     # a15: moving_input_ptr
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
 
-    l32i a14, a4, 76  # activation_alpha
-    # l32i a13, a4, 84  # activation_shift
+    movi a14, 0  # activation_alpha
 
-    l32i a13, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    l32i a12, a4, 60    # filter_y_offset
-    l32i a11, a4, 144   # filter_n_offset
+    l32i a13, a4, 24  # bias
+    l32i a8, a4, 20 # mac shift
+    l32i a12, a4, 12    # filter_y_offset
+    l32i a11, a4, 16   # filter_n_offset
     EE.MOVI.32.Q q6, a12, 1
     EE.MOVI.32.Q q6, a11, 2
-    blti a8, 0, .Lhwcn_relu_per_channel
+    l32i a15, a4, 28 # mac_shift_ptr
+    bnez a15, .Lhwcn_relu_per_channel
 
 
 .Lhwcn_relu_per_layer:
@@ -2070,7 +1867,7 @@ dl_tie728_s8_conv2d_hwcn_relu:
         tie728_s8_conv2d_128b_vector_bias a13
         tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
         tie728_s8_vector_round_result q0, a8, a15, q3
-        l32i a11, a4, 84  # activation_shift
+        movi a11, 0  # activation_shift
         tie728_s8_conv2d_relu q0, a14, a11
         EE.VST.128.IP q0, a2, 16
 
@@ -2080,7 +1877,7 @@ dl_tie728_s8_conv2d_hwcn_relu:
 
 
     .Lhwcn_relu_per_layer_no_bias:
-    l32i a13, a4, 84  # activation_shift
+    movi a13, 0  # activation_shift
 
     .Lhwcn_relu_per_layer_no_bias_loop:
         mov a15, a3     # reload input_ptr
@@ -2097,7 +1894,7 @@ dl_tie728_s8_conv2d_hwcn_relu:
 
 
 .Lhwcn_relu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
+    l32i a8, a4, 28 # filter_channel_factor address
 
     beqz a13, .Lhwcn_relu_per_channel_no_bias
 
@@ -2107,11 +1904,10 @@ dl_tie728_s8_conv2d_hwcn_relu:
 
         tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
         # tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        # l32i a11, a4, 84  # activation_shift
         # tie728_s8_conv2d_bias_relu q0, q1, a13, a14, a11
         tie728_s8_conv2d_per_channel_with_bias_result q0, q1, a8, a13, a15, q2
 
-        l32i a11, a4, 84  # activation_shift
+        movi a11, 0  # activation_shift
         tie728_s8_conv2d_relu q0, a14, a11
 
         EE.VST.128.IP q0, a2, 16
@@ -2122,7 +1918,7 @@ dl_tie728_s8_conv2d_hwcn_relu:
 
 
     .Lhwcn_relu_per_channel_no_bias:
-    l32i a13, a4, 84  # activation_shift
+    movi a13, 0  # activation_shift
 
     .Lhwcn_relu_per_channel_no_bias_loop:
         mov a15, a3     # reload input_ptr
@@ -2136,125 +1932,9 @@ dl_tie728_s8_conv2d_hwcn_relu:
         addi a7, a7, -1
     bnez a7, .Lhwcn_relu_per_channel_no_bias_loop
     retw
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_CONV2D_HWCN_PRELU
-    .align 4
-    .text
-    .global dl_tie728_s8_conv2d_hwcn_prelu
-    .type   dl_tie728_s8_conv2d_hwcn_prelu, @function
-    # .section .iram1
-dl_tie728_s8_conv2d_hwcn_prelu:
-    .align 4
-    entry sp, 128
-
-    # a2: int8_t *output_ptr
-    # a3: int8_t *input_ptr
-    # a4: void *args
-
-    # a5: int8_t *filter_ptr
-    # a6: c_div_x_1
-    # a7: n_rs4
-    # a8: mac_shift
-    # a9: input dilation x offset
-    # a10: input dilation y offset
-    # a11: filter_height / activation_shift
-    # a12: filter_width
-    # a13: bias_ptr
-    # a14: activation_alpha
-    # a15: moving_input_ptr
-    tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
-
-    l32i a14, a4, 80  # activation_alpha_ptr
-    # l32i a13, a4, 84  # activation_shift
-
-    l32i a13, a4, 68  # bias
-    l32i a8, a4, 64 # mac shift
-    l32i a12, a4, 60
-    l32i a11, a4, 144
-    EE.MOVI.32.Q q6, a12, 1
-    EE.MOVI.32.Q q6, a11, 2
-    blti a8, 0, .Lhwcn_prelu_per_channel
-
-
-.Lhwcn_prelu_per_layer:
-
-    beqz a13, .Lhwcn_prelu_per_layer_no_bias
-
-    .Lhwcn_prelu_per_layer_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_128b_vector_bias a13
-        tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        l32i a11, a4, 84  # activation_shift
-        tie728_s8_conv2d_prelu q0, q2, a14, a11
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .Lhwcn_prelu_per_layer_bias_loop
-    retw
-
-
-    .Lhwcn_prelu_per_layer_no_bias:
-    l32i a13, a4, 84  # activation_shift
-
-    .Lhwcn_prelu_per_layer_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
-        tie728_s8_vector_round_result q0, a8, a15, q3
-        tie728_s8_conv2d_prelu q0, q2, a14, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .Lhwcn_prelu_per_layer_no_bias_loop
-    retw
-
-
-.Lhwcn_prelu_per_channel:
-    l32i a8, a4, 104 # filter_channel_factor address
-
-    beqz a13, .Lhwcn_prelu_per_channel_no_bias
-
-    .Lhwcn_prelu_per_channel_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
-        # tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        # l32i a11, a4, 84  # activation_shift
-        # tie728_s8_conv2d_bias_prelu q0, q1, a13, q2, a14, a11
-        tie728_s8_conv2d_per_channel_with_bias_result q0, q1, a8, a13, a15, q2
-        l32i a11, a4, 84  # activation_shift
-        tie728_s8_conv2d_prelu q0, q2, a14, a11
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .Lhwcn_prelu_per_channel_bias_loop
-    retw
-
-
-    .Lhwcn_prelu_per_channel_no_bias:
-    l32i a13, a4, 84  # activation_shift
-
-    .Lhwcn_prelu_per_channel_no_bias_loop:
-        mov a15, a3     # reload input_ptr
-        EE.ZERO.QACC
-
-        tie728_s8_conv2d_hwc16 q0, a15, q1, q2, a5, a6, a9, a10, a11, a12, q6, a4
-        tie728_s8_conv2d_per_channel_result q0, q1, a8, a15, q2
-        tie728_s8_conv2d_prelu q0, q2, a14, a13
-        EE.VST.128.IP q0, a2, 16
-
-        addi a7, a7, -1
-    bnez a7, .Lhwcn_prelu_per_channel_no_bias_loop
-    retw
-#endif
 
 
 
@@ -2274,16 +1954,16 @@ dl_tie728_s8_conv2d_hwcn_prelu:
     # filter_h
     # filter_w
 
-    l32i \filter_w,          \args,  56  # filter_width
+    l32i \filter_w, \args,   8  # filter_width
     blti \filter_w, 2, 23f
 
 
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     21:
-        l32i \filter_w,          \args,  56  # filter_width
+        l32i \filter_w, \args,   8  # filter_width
         22:
             tie728_s8_conv2d_1_1_unaligned_c \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_v1, \filter_ptr, \c_div_x_1, \remainder_c, \tmp
-            l32i \tmp, \args, 108  # input dilation x offset
+            l32i \tmp, \args, 56  # input dilation x offset
             add \input_ptr, \input_ptr, \tmp
 
 
@@ -2291,7 +1971,7 @@ dl_tie728_s8_conv2d_hwcn_prelu:
         bgei \filter_w, 2, 22b
 
         tie728_s8_conv2d_1_1_unaligned_c \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_v1, \filter_ptr, \c_div_x_1, \remainder_c, \tmp
-        l32i \tmp, \args, 112  # input dilation y offset
+        l32i \tmp, \args, 60  # input dilation y offset
         add \input_ptr, \input_ptr, \tmp
         EE.MOVI.32.A \filter_offset_q, \filter_w, 1
         add \filter_ptr, \filter_ptr, \filter_w
@@ -2302,11 +1982,11 @@ dl_tie728_s8_conv2d_hwcn_prelu:
 
     # filter_w == 1
     23:
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     EE.MOVI.32.A \filter_offset_q, \filter_w, 1
     24:
         tie728_s8_conv2d_1_1_unaligned_c \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_v1, \filter_ptr, \c_div_x_1, \remainder_c, \tmp
-        l32i \tmp, \args, 112  # input dilation y offset
+        l32i \tmp, \args, 60  # input dilation y offset
         add \input_ptr, \input_ptr, \tmp
         add \filter_ptr, \filter_ptr, \filter_w
 
@@ -2327,15 +2007,15 @@ dl_tie728_s8_conv2d_hwcn_prelu:
     # filter_h
     # filter_w
 
-    l32i \filter_w,          \args,  56  # filter_width
+    l32i \filter_w, \args,   8  # filter_width
     blti \filter_w, 2, 22f
 
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     21:
-        l32i \filter_w,          \args,  56  # filter_width
+        l32i \filter_w, \args,   8  # filter_width
     20:
         tie728_s8_conv2d_1_1_c_n_remainder \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_front_aligned, \filter_back_aligned, \filter_ptr, \c_div_x_1, \remainder_c, \tmp, \tmp1
-        l32i \tmp, \args, 108  # input dilation x offset
+        l32i \tmp, \args, 56  # input dilation x offset
         add \input_ptr, \input_ptr, \tmp
 
 
@@ -2343,7 +2023,7 @@ dl_tie728_s8_conv2d_hwcn_prelu:
         bgei \filter_w, 2, 20b
 
         tie728_s8_conv2d_1_1_c_n_remainder \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_front_aligned, \filter_back_aligned, \filter_ptr, \c_div_x_1, \remainder_c, \tmp, \tmp1
-        l32i \tmp, \args, 112  # input dilation y offset
+        l32i \tmp, \args, 60  # input dilation y offset
         add \input_ptr, \input_ptr, \tmp
         EE.MOVI.32.A \filter_offset_q, \filter_w, 1
         add \filter_ptr, \filter_ptr, \filter_w
@@ -2354,11 +2034,11 @@ dl_tie728_s8_conv2d_hwcn_prelu:
 
     # filter_w == 1
     22:
-    l32i \filter_h,          \args,  52  # filter_height
+    l32i \filter_h, \args,   4  # filter_height
     EE.MOVI.32.A \filter_offset_q, \filter_w, 1
     23:
         tie728_s8_conv2d_1_1_c_n_remainder \input_v0, \input_front_aligned, \input_back_aligned, \input_ptr, \filter_v0, \filter_front_aligned, \filter_back_aligned, \filter_ptr, \c_div_x_1, \remainder_c, \tmp, \tmp1
-        l32i \tmp, \args, 112  # input dilation y offset
+        l32i \tmp, \args, 60  # input dilation y offset
         add \input_ptr, \input_ptr, \tmp
         add \filter_ptr, \filter_ptr, \filter_w
 
@@ -2372,15 +2052,25 @@ dl_tie728_s8_conv2d_hwcn_prelu:
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S8_UNALIGNED_CONV2D_HWCN
+    .section .text.dl_tie728_s8_unaligned_conv2d_hwcn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_conv2d_hwcn
     .type   dl_tie728_s8_unaligned_conv2d_hwcn, @function
     # .section .iram1
 dl_tie728_s8_unaligned_conv2d_hwcn:
     .align 4
     entry sp, 128
+    movi a11, -1
+    j .Luhwcn_entry
+
+    .align 4
+    .global dl_tie728_s8_unaligned_conv2d_hwcn_relu
+    .type   dl_tie728_s8_unaligned_conv2d_hwcn_relu, @function
+dl_tie728_s8_unaligned_conv2d_hwcn_relu:
+    .align 4
+    entry sp, 128
+    movi a11, 0
+.Luhwcn_entry:
 
     # a2: int8_t *output_ptr
     # a3: int8_t *input_ptr
@@ -2399,23 +2089,19 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
     # a15: moving_input_ptr
 
     tie728_s8_conv2d_hwcn_load_args a4, a5, a6, a7, a9, a10
-    # l32i a7, a4,  96  // output_channel_div_8
-    # l32i a5, a4,  48  // filter
-    # l32i a6, a4, 100  // input_channel / x - 1
 
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a14, a4, 16
     EE.MOVI.32.Q q6, a12, 1
-    EE.MOVI.32.Q q6, a11, 2
+    EE.MOVI.32.Q q6, a14, 2
 
-    l32i a8,  a4, 64  // mac_shift
-    l32i a13, a4, 68  // bias
-    #l32i a14, a4, 76  // activation_alpha
-    l32i a11, a4, 84  // activation_shift
-    l32i a14, a4, 80  // activation_alpha_ptr
+    l32i a8, a4, 20  // mac_shift
+    l32i a13, a4, 24  // bias
+    movi a14, 0  // activation_alpha_ptr
 
     tie728_s8_unaligned_conv2d_operation_type a12, a8, a13, a11, a14, a4
     EE.MOVI.32.Q q7, a12, 0  # operation_type q7[0]
+    EE.MOVI.32.Q q7, a11, 3  # activation_shift q7[3]
 
     beqz a7, .Luhwcn_loop_end # output_channel < 16
 
@@ -2423,7 +2109,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
     rur.sar_byte a12
 
     bgez a11, .Luhwcn_act
-        l32i a9, a4, 136  # c_remainder: c % 16
+        l32i a9, a4, 44  # c_remainder: c % 16
         EE.MOVI.32.A q7, a10, 0  # operation_type
 
         beqi a12, 0, .Luhwcn_loop0
@@ -2487,7 +2173,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
 
 
     .Luhwcn_act:
-        l32i a9, a4, 136  # c_remainder: c % 16
+        l32i a9, a4, 44  # c_remainder: c % 16
 
         EE.LD.128.USAR.IP q1, a2, 0  # output sar_byte
         rur.sar_byte a12
@@ -2505,7 +2191,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
             .Luhwcn_act_loop_no_bias:
             tie728_s8_conv2d_h_w_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a11, a12, a4, a9, a10, q6
             EE.MOVI.32.A q7, a10, 0  # operation_type
-            l32i a11, a4, 84  # activation_shift
+            movi a11, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a10, q0, a8, a13, a14, a11, a15, q1, q2
 
             #store to unaligned address
@@ -2526,7 +2212,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
             .Luhwcn_act_loop0_no_bias:
             tie728_s8_conv2d_h_w_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a11, a12, a4, a9, a10, q6
             EE.MOVI.32.A q7, a10, 0  # operation_type
-            l32i a11, a4, 84  # activation_shift
+            movi a11, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a10, q0, a8, a13, a14, a11, a15, q1, q2
 
             EE.VST.128.IP q0, a2, 16
@@ -2546,7 +2232,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
             .Luhwcn_act_loop8_no_bias:
             tie728_s8_conv2d_h_w_unaligned_c q0, q1, q2, a15, q3, q4, a5, a6, a11, a12, a4, a9, a10, q6
             EE.MOVI.32.A q7, a10, 0  # operation_type
-            l32i a11, a4, 84  # activation_shift
+            movi a11, 0  # activation_shift
             tie728_s8_conv2d_1_1_unaligned_c_result a10, q0, a8, a13, a14, a11, a15, q1, q2
 
             #store to unaligned address
@@ -2560,17 +2246,17 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
 
 
     # handle the n remainder
-    l32i a7, a4, 140  # n % 16 remainder_n
+    l32i a7, a4, 52  # n % 16 remainder_n
     beqz a7, .Luhwcn_end
 
-    l32i a5, a4, 160
-    l32i a11, a4, 164
+    l32i a5, a4, 64
+    l32i a11, a4, 68
     EE.MOVI.32.Q q6, a5, 1
     EE.MOVI.32.Q q6, a11, 2
-    l32i a5, a4,  168 # filter_ptr unaligned
+    l32i a5, a4,   72 # filter_ptr unaligned
 
-    l32i a11, a4, 84  # activation_shift
-    l32i a9, a4, 136  # c_remainder: c % 16
+    EE.MOVI.32.A q7, a11, 3  # activation_shift
+    l32i a9, a4, 44  # c_remainder: c % 16
 
 
     bgez a11, .Luhwcn_n_act
@@ -2608,7 +2294,7 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
             # complete one n in ACCX
             tie728_s8_conv2d_h_w_c_n_remainder q0, q1, q2, a15, q3, q4, q5, a5, a6, a4, a11, a12, a9, a10, a7, q6
 
-            l32i a11, a4, 84  # activation_shift
+            movi a11, 0  # activation_shift
             tie728_s8_conv2d_1_1_n_remainder_result q7, a10, a2, a8, a13, a14, a11, a15, q0
 
             EE.MOVI.32.A q6, a7, 0
@@ -2620,4 +2306,3 @@ dl_tie728_s8_unaligned_conv2d_hwcn:
 .Luhwcn_end:
 
     retw
-#endif

@@ -17,7 +17,7 @@ ESP-DL 项目组织
   60+ 个神经网络算子接口（卷积、池化、激活等）。文件：``dl_module_base.hpp``，``dl_module_conv.hpp``，``dl_module_pool.hpp``，``dl_module_relu.hpp`` 等。
 
 * **base**
-  具体的算子实现，包括对芯片（esp32, esp32s3, esp32p4）的 ISA 特定汇编加速。包含算子实现文件如 ``dl_base_conv2d.cpp/hpp``，``dl_base_avg_pool2d.cpp/hpp`` 等，以及 ``isa/`` 子目录中的 ISA 特定代码。
+  具体的算子实现，包括对芯片（esp32, esp32s3, esp32p4）的 ISA 特定汇编加速。包含算子实现文件如 ``dl_base_conv.cpp/hpp``，``dl_base_avg_pool2d.cpp/hpp`` 等，以及 ``isa/`` 子目录中的 ISA 特定代码。
 
 * **math**
   数学操作（矩阵函数）。文件：``dl_math.hpp`` 和 ``dl_math_matrix.hpp``。

@@ -1,4 +1,3 @@
-#include "dl_compile_config.h"
 #include "dl_tie728_s16_unaligned.S"
 #include "dl_tie728_s16.S"
 
@@ -420,9 +419,9 @@
 
 
 .macro tie728_w8a16_unaligned_conv2d_hwc8 input_v0, input_front, input_back, filter_v0, filter_v1, zero_v, input_ptr, filter_ptr, c_div_x_1, c_remainder, dilation_x_offset, dilation_y_offset, filter_h, filter_w, args, filter_offset_q
-    l32i \filter_h, \args, 52
+    l32i \filter_h, \args, 4
     10:
-        l32i \filter_w, \args, 56
+        l32i \filter_w, \args, 8
         beqi \filter_w, 1, 11f
         9:
             tie728_w8a16_unaligned_conv2d_11c8 \input_v0, \input_front, \input_back, \filter_v0, \filter_v1, \zero_v, \input_ptr, \filter_ptr, \c_div_x_1, \c_remainder
@@ -442,9 +441,9 @@
 
 
 .macro tie728_w8a16_unaligned_conv2d_hwc1 input_v0, input_front, input_back, filter_v0, filter_front, filter_back, input_ptr, filter_ptr, c_div_x_1, c_remainder, dilation_x_offset, dilation_y_offset, filter_h, filter_w, args, temp, zero, filter_offset_q
-    l32i \filter_h, \args, 52
+    l32i \filter_h, \args, 4
     10:
-        l32i \filter_w, \args, 56
+        l32i \filter_w, \args, 8
         beqi \filter_w, 1, 11f
         9:
             tie728_w8a16_unaligned_conv2d_11c1 \input_v0, \input_front, \input_back, \filter_v0, \filter_front, \filter_back, \input_ptr, \filter_ptr, \c_div_x_1, \c_remainder, \temp, \zero
@@ -468,20 +467,19 @@
 ####
 ############################################################################################################################################################
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_11CN
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_11cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_11cn
     .type   dl_tie728_w8a16_unaligned_conv2d_11cn, @function
 dl_tie728_w8a16_unaligned_conv2d_11cn:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4,  64
-    l32i  a9, a4,  96
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4,  20
+    l32i  a9, a4,  48
     blti a9, 1, tie728_w8a16_unaligned_conv2d_11cn_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -524,7 +522,7 @@ dl_tie728_w8a16_unaligned_conv2d_11cn:
                 bnez a9, tie728_w8a16_unaligned_conv2d_11cn_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_11cn_n_remainder:
-        l32i a9, a4, 140
+        l32i a9, a4, 52
         beqz a9, tie728_w8a16_unaligned_conv2d_11cn_n_remainder_end
         movi a10, 15
         sub  a10, a10, a7
@@ -544,22 +542,20 @@ dl_tie728_w8a16_unaligned_conv2d_11cn:
         tie728_w8a16_unaligned_conv2d_11cn_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_11CN_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_11cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_11cn_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_11cn_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_11cn_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4,  64
-    l32i  a9, a4,  96
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4,  20
+    l32i  a9, a4,  48
     movi a10,  0
     movi a11,  0
     blti a9, 1, tie728_w8a16_unaligned_conv2d_11cn_relu_n_remainder
@@ -607,7 +603,7 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_relu:
                 bnez a9, tie728_w8a16_unaligned_conv2d_11cn_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_11cn_relu_n_remainder:
-        l32i a9, a4, 140
+        l32i a9, a4, 52
         beqz a9, tie728_w8a16_unaligned_conv2d_11cn_relu_n_remainder_end
         movi a10, 15
         sub  a10, a10, a7
@@ -627,23 +623,21 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_relu:
         tie728_w8a16_unaligned_conv2d_11cn_relu_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_11CN_BIAS
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_11cn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_11cn_bias
     .type   dl_tie728_w8a16_unaligned_conv2d_11cn_bias, @function
 dl_tie728_w8a16_unaligned_conv2d_11cn_bias:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4,  64
-    l32i  a9, a4,  96
-    l32i a10, a4,  68
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4,  20
+    l32i  a9, a4,  48
+    l32i a10, a4,  24
     blti a9, 1, tie728_w8a16_unaligned_conv2d_11cn_bias_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -689,7 +683,7 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_bias:
                 bnez a9, tie728_w8a16_unaligned_conv2d_11cn_bias_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_11cn_bias_n_remainder:
-        l32i a9, a4, 140
+        l32i a9, a4, 52
         beqz a9, tie728_w8a16_unaligned_conv2d_11cn_bias_n_remainder_end
         movi a11, 15
         sub  a11, a11, a7
@@ -710,23 +704,21 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_bias:
         tie728_w8a16_unaligned_conv2d_11cn_bias_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_11CN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4,  64
-    l32i  a9, a4,  96
-    l32i a10, a4,  68
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4,  20
+    l32i  a9, a4,  48
+    l32i a10, a4,  24
     movi a11,  0
     movi a12,  0
     blti a9, 1, tie728_w8a16_unaligned_conv2d_11cn_bias_relu_n_remainder
@@ -777,7 +769,7 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu:
                 bnez a9, tie728_w8a16_unaligned_conv2d_11cn_bias_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_11cn_bias_relu_n_remainder:
-        l32i a9, a4, 140
+        l32i a9, a4, 52
         beqz a9, tie728_w8a16_unaligned_conv2d_11cn_bias_relu_n_remainder_end
         movi a11, 15
         sub  a11, a11, a7
@@ -798,7 +790,6 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu:
         tie728_w8a16_unaligned_conv2d_11cn_bias_relu_n_remainder_end:
 
     retw
-#endif
 
 ############################################################################################################################################################
 ####
@@ -806,22 +797,21 @@ dl_tie728_w8a16_unaligned_conv2d_11cn_bias_relu:
 ####
 ############################################################################################################################################################
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_33CN
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_33cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_33cn
     .type   dl_tie728_w8a16_unaligned_conv2d_33cn, @function
 dl_tie728_w8a16_unaligned_conv2d_33cn:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a10, a4,  64
-    l32i a11, a4,  96
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a10, a4,  20
+    l32i a11, a4,  48
     blti a11, 1, tie728_w8a16_unaligned_conv2d_33cn_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -864,7 +854,7 @@ dl_tie728_w8a16_unaligned_conv2d_33cn:
                 bnez a11, tie728_w8a16_unaligned_conv2d_33cn_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_33cn_n_remainder:
-        l32i a11, a4, 140
+        l32i a11, a4, 52
         beqz a11, tie728_w8a16_unaligned_conv2d_33cn_n_remainder_end
         movi a12, 15
         sub  a12, a12, a7
@@ -884,24 +874,22 @@ dl_tie728_w8a16_unaligned_conv2d_33cn:
         tie728_w8a16_unaligned_conv2d_33cn_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_33CN_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_33cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_33cn_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_33cn_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_33cn_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a10, a4,  64
-    l32i a11, a4,  96
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a10, a4,  20
+    l32i a11, a4,  48
     movi a13,  0
     movi a14,  0
     blti a11, 1, tie728_w8a16_unaligned_conv2d_33cn_relu_n_remainder
@@ -949,7 +937,7 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_relu:
                 bnez a11, tie728_w8a16_unaligned_conv2d_33cn_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_33cn_relu_n_remainder:
-        l32i a11, a4, 140
+        l32i a11, a4, 52
         beqz a11, tie728_w8a16_unaligned_conv2d_33cn_relu_n_remainder_end
         movi a12, 15
         sub  a12, a12, a7
@@ -969,25 +957,23 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_relu:
         tie728_w8a16_unaligned_conv2d_33cn_relu_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_33CN_BIAS
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_33cn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_33cn_bias
     .type   dl_tie728_w8a16_unaligned_conv2d_33cn_bias, @function
 dl_tie728_w8a16_unaligned_conv2d_33cn_bias:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a10, a4,  64
-    l32i a11, a4,  96
-    l32i a12, a4,  68
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a10, a4,  20
+    l32i a11, a4,  48
+    l32i a12, a4,  24
     blti a11, 1, tie728_w8a16_unaligned_conv2d_33cn_bias_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -1033,7 +1019,7 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_bias:
                 bnez a11, tie728_w8a16_unaligned_conv2d_33cn_bias_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_33cn_bias_n_remainder:
-        l32i a11, a4, 140
+        l32i a11, a4, 52
         beqz a11, tie728_w8a16_unaligned_conv2d_33cn_bias_n_remainder_end
         movi a13, 15
         sub  a13, a13, a7
@@ -1053,25 +1039,23 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_bias:
         tie728_w8a16_unaligned_conv2d_33cn_bias_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_33CN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a10, a4,  64
-    l32i a11, a4,  96
-    l32i a12, a4,  68
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a10, a4,  20
+    l32i a11, a4,  48
+    l32i a12, a4,  24
     movi a13,  0
     movi a14,  0
     blti a11, 1, tie728_w8a16_unaligned_conv2d_33cn_bias_relu_n_remainder
@@ -1122,7 +1106,7 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu:
                 bnez a11, tie728_w8a16_unaligned_conv2d_33cn_bias_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_33cn_bias_relu_n_remainder:
-        l32i a11, a4, 140
+        l32i a11, a4, 52
         beqz a11, tie728_w8a16_unaligned_conv2d_33cn_bias_relu_n_remainder_end
         movi a13, 15
         sub  a13, a13, a7
@@ -1143,7 +1127,6 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu:
         tie728_w8a16_unaligned_conv2d_33cn_bias_relu_n_remainder_end:
 
     retw
-#endif
 
 ############################################################################################################################################################
 ####
@@ -1151,26 +1134,25 @@ dl_tie728_w8a16_unaligned_conv2d_33cn_bias_relu:
 ####
 ############################################################################################################################################################
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_HWCN
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_hwcn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_hwcn
     .type   dl_tie728_w8a16_unaligned_conv2d_hwcn, @function
 dl_tie728_w8a16_unaligned_conv2d_hwcn:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a12, a4,  96
-    l32i a13, a4,  64
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a12, a4,  48
+    l32i a13, a4,  20
     blti a12, 1, tie728_w8a16_unaligned_conv2d_hwcn_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -1213,13 +1195,13 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn:
                 bnez a12, tie728_w8a16_unaligned_conv2d_hwcn_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_hwcn_n_remainder:
-        l32i a12, a4, 140
+        l32i a12, a4, 52
         beqz a12, tie728_w8a16_unaligned_conv2d_hwcn_n_remainder_end
-        l32i a5, a4, 160
-        l32i a15, a4, 164
+        l32i a5, a4, 64
+        l32i a15, a4, 68
         EE.MOVI.32.Q q7, a5, 1
         EE.MOVI.32.Q q7, a15, 2
-        l32i a5, a4, 168
+        l32i a5, a4, 72
         movi a13, 15
         sub  a13, a13, a7
 
@@ -1228,7 +1210,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn:
             EE.ZERO.ACCX
             movi a14,  0
             tie728_w8a16_unaligned_conv2d_hwc1 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, a13, a14, q7
-            l32i a10, a4, 64
+            l32i a10, a4, 20
             tie728_s16_element_round_result  a14, a10, a15, q0
             tie728_s16_element_store  a2, a14
 
@@ -1238,29 +1220,27 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn:
         tie728_w8a16_unaligned_conv2d_hwcn_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_HWCN_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_hwcn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_hwcn_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_hwcn_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a12, a4,  96
-    l32i a13, a4,  64
-    l32i a14, a4,  76
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a12, a4,  48
+    l32i a13, a4,  20
+    movi a14, 0
     blti a12, 1, tie728_w8a16_unaligned_conv2d_hwcn_relu_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -1272,8 +1252,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
                 mov a15, a3
                 EE.ZERO.QACC
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_32b_aligned_vector_store  q0, a2, a15
@@ -1287,8 +1267,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
                 mov a15, a3
                 EE.ZERO.QACC
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_64b_aligned_vector_store  q0, a2
@@ -1302,8 +1282,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
                 mov a15, a3
                 EE.ZERO.QACC
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_128b_aligned_vector_store  q0, a2
@@ -1312,13 +1292,13 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
                 bnez a12, tie728_w8a16_unaligned_conv2d_hwcn_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_hwcn_relu_n_remainder:
-        l32i a12, a4, 140
+        l32i a12, a4, 52
         beqz a12, tie728_w8a16_unaligned_conv2d_hwcn_relu_n_remainder_end
-        l32i a5, a4, 160
-        l32i a15, a4, 164
+        l32i a5, a4, 64
+        l32i a15, a4, 68
         EE.MOVI.32.Q q7, a5, 1
         EE.MOVI.32.Q q7, a15, 2
-        l32i a5, a4, 168
+        l32i a5, a4, 72
         movi a13, 15
         sub  a13, a13, a7
 
@@ -1327,7 +1307,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
             EE.ZERO.ACCX
             movi a14,  0
             tie728_w8a16_unaligned_conv2d_hwc1 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, a13, a14, q7
-            l32i a10, a4, 64
+            l32i a10, a4, 20
             tie728_s16_element_round_result  a14, a10, a15, q0
             tie728_s16_element_relu  a14
             tie728_s16_element_store  a2, a14
@@ -1338,28 +1318,26 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_relu:
         tie728_w8a16_unaligned_conv2d_hwcn_relu_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_HWCN_BIAS
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_hwcn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_hwcn_bias
     .type   dl_tie728_w8a16_unaligned_conv2d_hwcn_bias, @function
 dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a12, a4,  96
-    l32i a13, a4,  68
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a12, a4,  48
+    l32i a13, a4,  24
     blti a12, 1, tie728_w8a16_unaligned_conv2d_hwcn_bias_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -1372,7 +1350,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
+                l32i a10, a4, 20
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_32b_aligned_vector_store  q0, a2, a15
 
@@ -1386,7 +1364,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
+                l32i a10, a4, 20
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_64b_aligned_vector_store  q0, a2
 
@@ -1400,7 +1378,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
+                l32i a10, a4, 20
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_128b_aligned_vector_store  q0, a2
 
@@ -1408,13 +1386,13 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
                 bnez a12, tie728_w8a16_unaligned_conv2d_hwcn_bias_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_hwcn_bias_n_remainder:
-        l32i a12, a4, 140
+        l32i a12, a4, 52
         beqz a12, tie728_w8a16_unaligned_conv2d_hwcn_bias_n_remainder_end
-        l32i a5, a4, 160
-        l32i a15, a4, 164
+        l32i a5, a4, 64
+        l32i a15, a4, 68
         EE.MOVI.32.Q q7, a5, 1
         EE.MOVI.32.Q q7, a15, 2
-        l32i a5, a4, 168
+        l32i a5, a4, 72
         EE.MOVI.32.Q q6, a13, 1
         movi a13, 15
         sub  a13, a13, a7
@@ -1427,7 +1405,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
             EE.MOVI.32.Q q6, a14, 1
             movi a14,  0
             tie728_w8a16_unaligned_conv2d_hwc1 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, a13, a14, q7
-            l32i a10, a4, 64
+            l32i a10, a4, 20
             tie728_s16_element_round_result  a14, a10, a15, q0
             tie728_s16_element_store  a2, a14
 
@@ -1437,29 +1415,27 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias:
         tie728_w8a16_unaligned_conv2d_hwcn_bias_n_remainder_end:
 
     retw
-#endif
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_UNALIGNED_CONV2D_HWCN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu
     .type   dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu, @function
 dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
     .align 4
     entry sp, 128
     EE.ZERO.Q q5
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
-    l32i  a5, a4,  48
-    l32i  a6, a4, 100
-    l32i  a7, a4, 136
-    l32i  a8, a4, 108
-    l32i  a9, a4, 112
-    l32i a12, a4,  96
-    l32i a13, a4,  68
-    l32i a14, a4,  76
+    l32i  a5, a4,   0
+    l32i  a6, a4, 40
+    l32i  a7, a4, 44
+    l32i  a8, a4, 56
+    l32i  a9, a4, 60
+    l32i a12, a4,  48
+    l32i a13, a4,  24
+    movi a14, 0
     blti a12, 1, tie728_w8a16_unaligned_conv2d_hwcn_bias_relu_n_remainder
     EE.LD.128.USAR.IP q0, a2, 0
     rur.sar_byte a15
@@ -1472,8 +1448,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_32b_aligned_vector_store  q0, a2, a15
@@ -1488,8 +1464,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_64b_aligned_vector_store  q0, a2
@@ -1504,8 +1480,8 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
                 EE.ZERO.QACC
                 tie728_s16_conv2d_128b_vector_bias  a13
                 tie728_w8a16_unaligned_conv2d_hwc8 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, q7
-                l32i a10, a4, 64
-                l32i a11, a4, 84
+                l32i a10, a4, 20
+                movi a11, 0
                 tie728_s16_vector_round_result  q0, a10, a15, q1
                 tie728_s16_conv2d_relu  q0, a14, a11
                 tie728_128b_aligned_vector_store  q0, a2
@@ -1514,13 +1490,13 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
                 bnez a12, tie728_w8a16_unaligned_conv2d_hwcn_bias_relu_128b_multiple_loop
 
     tie728_w8a16_unaligned_conv2d_hwcn_bias_relu_n_remainder:
-        l32i a12, a4, 140
+        l32i a12, a4, 52
         beqz a12, tie728_w8a16_unaligned_conv2d_hwcn_bias_relu_n_remainder_end
-        l32i a5, a4, 160
-        l32i a15, a4, 164
+        l32i a5, a4, 64
+        l32i a15, a4, 68
         EE.MOVI.32.Q q7, a5, 1
         EE.MOVI.32.Q q7, a15, 2
-        l32i a5, a4, 168
+        l32i a5, a4, 72
         EE.MOVI.32.Q q6, a13, 1
         movi a13, 15
         sub  a13, a13, a7
@@ -1533,7 +1509,7 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
             EE.MOVI.32.Q q6, a14, 1
             movi a14,  0
             tie728_w8a16_unaligned_conv2d_hwc1 q0, q1, q2, q3, q4, q5, a15, a5, a6, a7, a8, a9, a10, a11, a4, a13, a14, q7
-            l32i a10, a4, 64
+            l32i a10, a4, 20
             tie728_s16_element_round_result  a14, a10, a15, q0
             tie728_s16_element_relu  a14
             tie728_s16_element_store  a2, a14
@@ -1544,4 +1520,3 @@ dl_tie728_w8a16_unaligned_conv2d_hwcn_bias_relu:
         tie728_w8a16_unaligned_conv2d_hwcn_bias_relu_n_remainder_end:
 
     retw
-#endif

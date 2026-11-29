@@ -10,7 +10,7 @@
 // output row as two 64-bit halves (no vzip.64). Mirrors the s8 8×16
 // kernel, one element-width step coarser.
 
-    .text
+    .section .text.dl_esp32p4_s16_transpose, "ax", @progbits
     .global dl_esp32p4_s16_transpose
     .type   dl_esp32p4_s16_transpose, @function
     .balign 4
@@ -117,6 +117,7 @@ dl_esp32p4_s16_transpose:
 //   a4 = K (block size in INT16 elements, any K >= 1)
 // ===================================================================
 
+    .section .text.dl_esp32p4_s16_block_transpose, "ax", @progbits
     .global dl_esp32p4_s16_block_transpose
     .type   dl_esp32p4_s16_block_transpose, @function
     .balign 4

@@ -1,4 +1,3 @@
-#include "dl_compile_config.h"
 #include "dl_esp32p4_s8.S"
 
 ############################################################################################################################################################
@@ -79,18 +78,17 @@
     # dilation_y_offset = (-(filter_width - 1) * dilation_x * input_channel_with_padding + dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T)
     # next_hwx1 = (-(filter_width - 1) * dilation_x * input_channel_with_padding - (filter_height - 1) * dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T) + 16
 
-    lw  \filter_ptr,         48(\args)
-    lw  \dilation_x_offset, 124(\args)
-    lw  \dilation_y_offset, 128(\args)
-    lw  \next_hwx1,         132(\args)
-    lw  \c_div_x_1,         100(\args)
-    lw  \mac_shift,         64 (\args)
+    lw  \filter_ptr, 0(\args)
+    lw  \dilation_x_offset, 48(\args)
+    lw  \dilation_y_offset, 52(\args)
+    lw  \next_hwx1, 56(\args)
+    lw  \c_div_x_1, 40(\args)
+    lw  \mac_shift, 20(\args)
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1_BIAS
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_33c1_bias, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_33c1_bias
     .type   dl_esp32p4_s8_depthwise_conv2d_33c1_bias, @function
     .balign 4
@@ -117,7 +115,7 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias:
     # s11:
 
     esp32p4_s8_depthwise_conv2d_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  t6, 68(a2)       // bias
+    lw  t6, 24(a2)       // bias
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -140,12 +138,10 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias:
         esp32p4_s8_128b_vector_shift_result  q3, t5
         esp.vst.128.ip  q3, a0, 16
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1_BIAS_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu, @function
     .balign 4
@@ -176,9 +172,9 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu:
     sw  s1, 0(sp)
 
     esp32p4_s8_depthwise_conv2d_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  t6, 68(a2)       // bias
-    lw  s0, 76(a2)       // activation_alpha
-    lw  s1, 84(a2)       // activation_shift
+    lw  t6, 24(a2)       // bias
+    li  s0, 0       // activation_alpha
+    li  s1, 0       // activation_shift
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -207,78 +203,12 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu:
     lw  s1, 0(sp)        // restore s1
     addi  sp, sp, 8
     ret
-#endif
-
-
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1_BIAS_PRELU
-    .text
-    .global dl_esp32p4_s8_depthwise_conv2d_33c1_bias_prelu
-    .type   dl_esp32p4_s8_depthwise_conv2d_33c1_bias_prelu, @function
-    .balign 4
-    .option norvc
-dl_esp32p4_s8_depthwise_conv2d_33c1_bias_prelu:
-
-    # a0: int8_t *output_ptr
-    # a1: int8_t *input_ptr
-    # a2: void *args
-
-    # a3: int8_t *filter_ptr
-    # a4: input dilation x offset
-    # a5: input dilation y offset
-    # t3: next_33s1
-    # t4: c_div_x_1
-    # t5: mac_shift
-    # t6: bias_ptr
-
-    # s0: activation_alpha/_address
-    # s1: activation_shift
-    # s8:
-    # s9:
-    # s10:
-    # s11:
-
-    addi  sp, sp, -8
-    sw  s0, 4(sp)
-    sw  s1, 0(sp)
-
-    esp32p4_s8_depthwise_conv2d_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  t6, 68(a2)       // bias
-    lw  s0, 80(a2)       // activation_alpha_ptr
-    lw  s1, 84(a2)       // activation_shift
-
-    esp.vld.128.xp  q0, a1, a4
-    esp.vld.128.ip  q1, a3, 16
-    esp.vld.128.xp  q2, a1, a4
-
-    beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_bias_prelu_loop_last
-
-    # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
-        esp.zero.qacc
-        esp32p4_s8_conv2d_128b_vector_bias  t6
-        esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
-        esp32p4_s8_128b_vector_shift_result  q3, t5
-        esp32p4_s8_128b_vector_prelu  q3, q4, s0, s1
-    1:  esp.vst.128.ip  q3, a0, 16
-
-    esp32p4_s8_depthwise_conv2d_33c1_bias_prelu_loop_last:
-        esp.zero.qacc
-        esp32p4_s8_conv2d_128b_vector_bias  t6
-        esp32p4_s8_depthwise_conv2d_33s1_last  q0, q1, q2, q3, a1, a3, a4, a5
-        esp32p4_s8_128b_vector_shift_result  q3, t5
-        esp32p4_s8_128b_vector_prelu  q3, q4, s0, s1
-        esp.vst.128.ip  q3, a0, 16
-
-    lw  s0, 4(sp)        // restore s0
-    lw  s1, 0(sp)        // restore s1
-    addi  sp, sp, 8
-    ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1
-    .text
+
+
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_33c1, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_33c1
     .type   dl_esp32p4_s8_depthwise_conv2d_33c1, @function
     .balign 4
@@ -325,12 +255,10 @@ dl_esp32p4_s8_depthwise_conv2d_33c1:
         esp32p4_s8_128b_vector_shift_result  q3, t5
         esp.vst.128.ip  q3, a0, 16
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_33c1_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_33c1_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_33c1_relu, @function
     .balign 4
@@ -361,8 +289,8 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_relu:
     sw  s1, 0(sp)
 
     esp32p4_s8_depthwise_conv2d_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  s0, 76(a2)       // activation_alpha
-    lw  s1, 84(a2)       // activation_shift
+    li  s0, 0       // activation_alpha
+    li  s1, 0       // activation_shift
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -389,70 +317,8 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_relu:
     lw  s1, 0(sp)        // restore s1
     addi  sp, sp, 8
     ret
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_33C1_PRELU
-    .text
-    .global dl_esp32p4_s8_depthwise_conv2d_33c1_prelu
-    .type   dl_esp32p4_s8_depthwise_conv2d_33c1_prelu, @function
-    .balign 4
-    .option norvc
-dl_esp32p4_s8_depthwise_conv2d_33c1_prelu:
-
-    # a0: int8_t *output_ptr
-    # a1: int8_t *input_ptr
-    # a2: void *args
-
-    # a3: int8_t *filter_ptr
-    # a4: input dilation x offset
-    # a5: input dilation y offset
-    # t3: next_33s1
-    # t4: c_div_x_1
-    # t5: mac_shift
-    # t6:
-
-    # s0: activation_alpha/_address
-    # s1: activation_shift
-    # s8:
-    # s9:
-    # s10:
-    # s11:
-
-    addi  sp, sp, -8
-    sw  s0, 4(sp)
-    sw  s1, 0(sp)
-
-    esp32p4_s8_depthwise_conv2d_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  s0, 80(a2)       // activation_alpha_ptr
-    lw  s1, 84(a2)       // activation_shift
-
-    esp.vld.128.xp  q0, a1, a4
-    esp.vld.128.ip  q1, a3, 16
-    esp.vld.128.xp  q2, a1, a4
-
-    beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_prelu_loop_last
-
-    # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
-        esp.zero.qacc
-        esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
-        esp32p4_s8_128b_vector_shift_result  q3, t5
-        esp32p4_s8_128b_vector_prelu  q3, q4, s0, s1
-    1:  esp.vst.128.ip  q3, a0, 16
-
-    esp32p4_s8_depthwise_conv2d_33c1_prelu_loop_last:
-        esp.zero.qacc
-        esp32p4_s8_depthwise_conv2d_33s1_last  q0, q1, q2, q3, a1, a3, a4, a5
-        esp32p4_s8_128b_vector_shift_result  q3, t5
-        esp32p4_s8_128b_vector_prelu  q3, q4, s0, s1
-        esp.vst.128.ip  q3, a0, 16
-
-    lw  s0, 4(sp)        // restore s0
-    lw  s1, 0(sp)        // restore s1
-    addi  sp, sp, 8
-    ret
-#endif
 
 
 
@@ -535,7 +401,7 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_prelu:
     # next_hws1 = (-(filter_width - 1) * dilation_x * input_channel_with_padding - (filter_height - 1) * dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T) + 16
     # filter_w_rs1_1
 
-    lw  \filter_h, 52(\args)  # filter_height
+    lw  \filter_h, 4(\args)  # filter_height
 
     addi  \tmp_value, \filter_w, -1
     beqz  \tmp_value, 10f
@@ -582,14 +448,13 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_prelu:
 
 .macro esp32p4_s8_depthwise_conv2d_hwc1_load_args  args, filter_ptr, dilation_x_offset, dilation_y_offset, next_hws1, c_div_x_1, mac_shift, filter_w, filter_w_rs1_1
     esp32p4_s8_depthwise_conv2d_33c1_load_args  \args, \filter_ptr, \dilation_x_offset, \dilation_y_offset, \next_hws1, \c_div_x_1, \mac_shift
-    lw  \filter_w,         56(\args)
-    lw  \filter_w_rs1_1,  148(\args)
+    lw  \filter_w, 8(\args)
+    lw  \filter_w_rs1_1, 60(\args)
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1_BIAS
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_hwc1_bias, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_hwc1_bias
     .type   dl_esp32p4_s8_depthwise_conv2d_hwc1_bias, @function
     .balign 4
@@ -622,11 +487,11 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_bias:
     sw  s9, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s0, 2
 
-    lw  t6, 68(a2)      // bias
+    lw  t6, 24(a2)      // bias
     esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
     esp32p4_s8_depthwise_conv2d_hwc1_bias_loop:
@@ -645,12 +510,10 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_bias:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 20
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1_BIAS_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_relu, @function
     .balign 4
@@ -684,16 +547,16 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_relu:
     sw  s10, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 76(a2)      // activation_alpha
-    lw  s10, 84(a2)     // activation_shift
+    li  s9, 0      // activation_alpha
+    li  s10, 0     // activation_shift
     esp.movi.32.q  q7, s9, 3
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s9, 1
     esp.movi.32.q  q7, s0, 2
 
-    lw  t6, 68(a2)      // bias
+    lw  t6, 24(a2)      // bias
     esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
     esp32p4_s8_depthwise_conv2d_hwc1_bias_relu_loop:
@@ -717,84 +580,13 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_relu:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 24
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1_BIAS_PRELU
-    .text
-    .global dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_prelu
-    .type   dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_prelu, @function
-    .balign 4
-    .option norvc
-dl_esp32p4_s8_depthwise_conv2d_hwc1_bias_prelu:
-
-    # a0: int8_t *output_ptr
-    # a1: int8_t *input_ptr
-    # a2: void *args
-
-    # a3: int8_t *filter_ptr
-    # a4: input dilation x offset
-    # a5: input dilation y offset
-    # t3: next_hws1
-    # t4: c_div_x_1
-    # t5: mac_shift
-    # t6: bias_ptr
-
-    # s0: filter_h / filter_n_offset
-    # s1: filter_w
-    # s8: filter_w_rs1_1
-    # s9: filter_y_offset / activation_alpha
-    # s10: activation_shift
-    # s11: tmp_value
-
-    addi  sp, sp, -24
-    sw  s0, 20(sp)
-    sw  s1, 16(sp)
-    sw  s8, 12(sp)
-    sw  s9, 8(sp)
-    sw  s10, 4(sp)
-    sw  s11, 0(sp)
-
-    lw  s9, 80(a2)      // activation_alpha_ptr
-    lw  s10, 84(a2)     // activation_shift
-    esp.movi.32.q  q7, s9, 3
-
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
-    esp.movi.32.q  q7, s9, 1
-    esp.movi.32.q  q7, s0, 2
-
-    lw  t6, 68(a2)      // bias
-    esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
-
-    esp32p4_s8_depthwise_conv2d_hwc1_bias_prelu_loop:
-        esp.zero.qacc
-        esp.movi.32.a  q7, s9, 1    // filter_y_offset
-        esp32p4_s8_conv2d_128b_vector_bias  t6
-        esp32p4_s8_depthwise_conv2d_hws1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3, s0, s1, s8, a2, q7, s9, s11
-        esp32p4_s8_128b_vector_shift_result  q0, t5
-        esp.movi.32.a  q7, s9, 3    // activation_alpha_ptr
-        esp32p4_s8_128b_vector_prelu  q0, q1, s9, s10
-        esp.vst.128.ip  q0, a0, 16
-
-        addi  t4, t4, -1
-        bgez  t4, esp32p4_s8_depthwise_conv2d_hwc1_bias_prelu_loop
-
-    lw  s0, 20(sp)      // restore s0
-    lw  s1, 16(sp)      // restore s1
-    lw  s8, 12(sp)      // restore s8
-    lw  s9, 8(sp)       // restore s9
-    lw  s10, 4(sp)      // restore s10
-    lw  s11, 0(sp)      // restore s11
-    addi  sp, sp, 24
-    ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_hwc1, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_hwc1
     .type   dl_esp32p4_s8_depthwise_conv2d_hwc1, @function
     .balign 4
@@ -827,8 +619,8 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1:
     sw  s9, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s0, 2
     esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
@@ -847,12 +639,10 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 20
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_hwc1_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_hwc1_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_hwc1_relu, @function
     .balign 4
@@ -886,12 +676,12 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_relu:
     sw  s10, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 76(a2)      // activation_alpha
-    lw  s10, 84(a2)     // activation_shift
+    li  s9, 0      // activation_alpha
+    li  s10, 0     // activation_shift
     esp.movi.32.q  q7, s9, 3
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s9, 1
     esp.movi.32.q  q7, s0, 2
     esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
@@ -916,75 +706,8 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_relu:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 24
     ret
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_HWC1_PRELU
-    .text
-    .global dl_esp32p4_s8_depthwise_conv2d_hwc1_prelu
-    .type   dl_esp32p4_s8_depthwise_conv2d_hwc1_prelu, @function
-    .balign 4
-    .option norvc
-dl_esp32p4_s8_depthwise_conv2d_hwc1_prelu:
-
-    # a0: int8_t *output_ptr
-    # a1: int8_t *input_ptr
-    # a2: void *args
-
-    # a3: int8_t *filter_ptr
-    # a4: input dilation x offset
-    # a5: input dilation y offset
-    # t3: next_hws1
-    # t4: c_div_x_1
-    # t5: mac_shift
-    # t6:
-
-    # s0: filter_h / filter_n_offset
-    # s1: filter_w
-    # s8: filter_w_rs1_1
-    # s9: filter_y_offset / activation_alpha
-    # s10: activation_shift
-    # s11: tmp_value
-
-    addi  sp, sp, -24
-    sw  s0, 20(sp)
-    sw  s1, 16(sp)
-    sw  s8, 12(sp)
-    sw  s9, 8(sp)
-    sw  s10, 4(sp)
-    sw  s11, 0(sp)
-
-    lw  s9, 80(a2)      // activation_alpha_ptr
-    lw  s10, 84(a2)     // activation_shift
-    esp.movi.32.q  q7, s9, 3
-
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
-    esp.movi.32.q  q7, s9, 1
-    esp.movi.32.q  q7, s0, 2
-    esp32p4_s8_depthwise_conv2d_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
-
-    esp32p4_s8_depthwise_conv2d_hwc1_prelu_loop:
-        esp.zero.qacc
-        esp.movi.32.a  q7, s9, 1    // filter_y_offset
-        esp32p4_s8_depthwise_conv2d_hws1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3, s0, s1, s8, a2, q7, s9, s11
-        esp32p4_s8_128b_vector_shift_result  q0, t5
-        esp.movi.32.a  q7, s9, 3    // activation_alpha_ptr
-        esp32p4_s8_128b_vector_prelu  q0, q1, s9, s10
-        esp.vst.128.ip  q0, a0, 16
-
-        addi  t4, t4, -1
-        bgez  t4, esp32p4_s8_depthwise_conv2d_hwc1_prelu_loop
-
-    lw  s0, 20(sp)      // restore s0
-    lw  s1, 16(sp)      // restore s1
-    lw  s8, 12(sp)      // restore s8
-    lw  s9, 8(sp)       // restore s9
-    lw  s10, 4(sp)      // restore s10
-    lw  s11, 0(sp)      // restore s11
-    addi  sp, sp, 24
-    ret
-#endif
 
 
 
@@ -994,23 +717,22 @@ dl_esp32p4_s8_depthwise_conv2d_hwc1_prelu:
 ####
 ############################################################################################################################################################
 
-.macro esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args  args, filter_ptr, dilation_x_offset, dilation_y_offset, next_hwx1, c_div_x_1, tie_filter_channel_factor
+.macro esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args  args, filter_ptr, dilation_x_offset, dilation_y_offset, next_hwx1, c_div_x_1, mac_shift_ptr
     # dilation_x_offset = input_channel_with_padding * dilation_x * sizeof(T)
     # dilation_y_offset = (-(filter_width - 1) * dilation_x * input_channel_with_padding + dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T)
     # next_hwx1 = (-(filter_width - 1) * dilation_x * input_channel_with_padding - (filter_height - 1) * dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T) + 16
 
-    lw  \filter_ptr,                        48(\args)
-    lw  \dilation_x_offset,                 124(\args)
-    lw  \dilation_y_offset,                 128(\args)
-    lw  \next_hwx1,                         132(\args)
-    lw  \c_div_x_1,                         100(\args)
-    lw  \tie_filter_channel_factor,         104(\args)
+    lw  \filter_ptr, 0(\args)
+    lw  \dilation_x_offset, 48(\args)
+    lw  \dilation_y_offset, 52(\args)
+    lw  \next_hwx1, 56(\args)
+    lw  \c_div_x_1, 40(\args)
+    lw  \mac_shift_ptr, 28(\args)
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_33C1_BIAS
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias, @function
     .balign 4
@@ -1026,7 +748,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias:
     # a5: input dilation y offset
     # t3: next_33s1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6: bias_ptr
 
     # s0:
@@ -1037,7 +759,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias:
     # s11:
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  t6, 68(a2)       // bias
+    lw  t6, 24(a2)       // bias
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -1062,12 +784,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias:
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
         esp.vst.128.ip  q3, a0, 16
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_33C1_BIAS_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu, @function
     .balign 4
@@ -1083,7 +803,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu:
     # a5: input dilation y offset
     # t3: next_33s1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6: bias_ptr
 
     # s0: activation_alpha/_address
@@ -1098,9 +818,9 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu:
     sw  s1, 0(sp)
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  t6, 68(a2)       // bias
-    lw  s0, 76(a2)       // activation_alpha
-    lw  s1, 84(a2)       // activation_shift
+    lw  t6, 24(a2)       // bias
+    li  s0, 0       // activation_alpha
+    li  s1, 0       // activation_shift
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -1131,12 +851,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu:
     lw  s1, 0(sp)        // restore s1
     addi  sp, sp, 8
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_33C1
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1, @function
     .balign 4
@@ -1152,7 +870,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1:
     # a5: input dilation y offset
     # t3: next_33s1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6:
 
     # s0:
@@ -1185,12 +903,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1:
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
         esp.vst.128.ip  q3, a0, 16
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_33C1_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu, @function
     .balign 4
@@ -1206,7 +922,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu:
     # a5: input dilation y offset
     # t3: next_33s1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6:
 
     # s0: activation_alpha/_address
@@ -1221,8 +937,8 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu:
     sw  s1, 0(sp)
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args a2, a3, a4, a5, t3, t4, t5
-    lw  s0, 76(a2)       // activation_alpha
-    lw  s1, 84(a2)       // activation_shift
+    li  s0, 0       // activation_alpha
+    li  s1, 0       // activation_shift
 
     esp.vld.128.xp  q0, a1, a4
     esp.vld.128.ip  q1, a3, 16
@@ -1251,7 +967,6 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu:
     lw  s1, 0(sp)        // restore s1
     addi  sp, sp, 8
     ret
-#endif
 
 
 
@@ -1261,16 +976,15 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu:
 ####
 ############################################################################################################################################################
 
-.macro esp32p4_s8_depthwise_conv2d_per_channel_hwc1_load_args  args, filter_ptr, dilation_x_offset, dilation_y_offset, next_hws1, c_div_x_1, tie_filter_channel_factor, filter_w, filter_w_rs1_1
-    esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args  \args, \filter_ptr, \dilation_x_offset, \dilation_y_offset, \next_hws1, \c_div_x_1, \tie_filter_channel_factor
-    lw  \filter_w,         56(\args)
-    lw  \filter_w_rs1_1,  148(\args)
+.macro esp32p4_s8_depthwise_conv2d_per_channel_hwc1_load_args  args, filter_ptr, dilation_x_offset, dilation_y_offset, next_hws1, c_div_x_1, mac_shift_ptr, filter_w, filter_w_rs1_1
+    esp32p4_s8_depthwise_conv2d_per_channel_33c1_load_args  \args, \filter_ptr, \dilation_x_offset, \dilation_y_offset, \next_hws1, \c_div_x_1, \mac_shift_ptr
+    lw  \filter_w, 8(\args)
+    lw  \filter_w_rs1_1, 60(\args)
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_HWC1_BIAS
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias, @function
     .balign 4
@@ -1286,7 +1000,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias:
     # a5: input dilation y offset
     # t3: next_hws1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6: bias_ptr
 
     # s0: filter_h / filter_n_offset
@@ -1303,11 +1017,11 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias:
     sw  s9, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s0, 2
 
-    lw  t6, 68(a2)      // bias
+    lw  t6, 24(a2)      // bias
     esp32p4_s8_depthwise_conv2d_per_channel_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
     esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_loop:
@@ -1327,12 +1041,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 20
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_HWC1_BIAS_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu, @function
     .balign 4
@@ -1348,7 +1060,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu:
     # a5: input dilation y offset
     # t3: next_hws1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6: bias_ptr
 
     # s0: filter_h / filter_n_offset
@@ -1366,16 +1078,16 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu:
     sw  s10, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 76(a2)      // activation_alpha
-    lw  s10, 84(a2)     // activation_shift
+    li  s9, 0      // activation_alpha
+    li  s10, 0     // activation_shift
     esp.movi.32.q  q7, s9, 3
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s9, 1
     esp.movi.32.q  q7, s0, 2
 
-    lw  t6, 68(a2)      // bias
+    lw  t6, 24(a2)      // bias
     esp32p4_s8_depthwise_conv2d_per_channel_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
     esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu_loop:
@@ -1400,12 +1112,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_bias_relu:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 24
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_HWC1
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1, @function
     .balign 4
@@ -1421,7 +1131,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1:
     # a5: input dilation y offset
     # t3: next_hws1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6:
 
     # s0: filter_h / filter_n_offset
@@ -1438,8 +1148,8 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1:
     sw  s9, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s0, 2
     esp32p4_s8_depthwise_conv2d_per_channel_hwc1_load_args  a2, a3, a4, a5, t3, t4, t5, s1, s8
 
@@ -1459,12 +1169,10 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 20
     ret
-#endif
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_ESP32P4_S8_DEPTHWISE_CONV2D_PER_CHANNEL_HWC1_RELU
-    .text
+    .section .text.dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu, "ax", @progbits
     .global dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu
     .type   dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu, @function
     .balign 4
@@ -1480,7 +1188,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu:
     # a5: input dilation y offset
     # t3: next_hws1
     # t4: c_div_x_1
-    # t5: tie_filter_channel_factor
+    # t5: mac_shift_ptr
     # t6:
 
     # s0: filter_h / filter_n_offset
@@ -1498,12 +1206,12 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu:
     sw  s10, 4(sp)
     sw  s11, 0(sp)
 
-    lw  s9, 76(a2)      // activation_alpha
-    lw  s10, 84(a2)     // activation_shift
+    li  s9, 0      // activation_alpha
+    li  s10, 0     // activation_shift
     esp.movi.32.q  q7, s9, 3
 
-    lw  s9, 60(a2)      // filter_y_offset
-    lw  s0, 144(a2)     // filter_n_offset
+    lw  s9, 12(a2)      // filter_y_offset
+    lw  s0, 16(a2)     // filter_n_offset
     esp.movi.32.q  q7, s9, 1
     esp.movi.32.q  q7, s0, 2
 
@@ -1530,4 +1238,3 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_hwc1_relu:
     lw  s11, 0(sp)      // restore s11
     addi  sp, sp, 24
     ret
-#endif

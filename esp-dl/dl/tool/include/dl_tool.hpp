@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <type_traits>
 #include <vector>
 
 #include "dl_define.hpp"
@@ -154,13 +155,163 @@ inline int round(T value)
 }
 
 /**
+ * @brief Truncate the input into int8_t range.
+ *
+ * @tparam T supports all integer types
+ * @param output as an output
+ * @param input  as an input
+ */
+template <typename T>
+void truncate(int8_t &output, T input)
+{
+    output = DL_CLIP(input, INT8_MIN, INT8_MAX);
+}
+
+/**
+ * @brief Truncate the input into int16_t range.
+ *
+ * @tparam T supports all integer types
+ * @param output as an output
+ * @param input  as an input
+ */
+template <typename T>
+void truncate(int16_t &output, T input)
+{
+    output = DL_CLIP(input, INT16_MIN, INT16_MAX);
+}
+
+template <typename T>
+void truncate(int32_t &output, T input)
+{
+    output = DL_CLIP(input, INT32_MIN, INT32_MAX);
+}
+
+template <typename T>
+void truncate(int64_t &output, T input)
+{
+    output = DL_CLIP(input, INT64_MIN, INT64_MAX);
+}
+
+namespace detail {
+
+template <typename T>
+__attribute__((noinline, cold)) inline T shift_and_round_slow(T value, int shift)
+{
+    using UT = typename std::make_unsigned<T>::type;
+    constexpr int kBits = static_cast<int>(sizeof(T) * 8);
+    constexpr T kMax = std::numeric_limits<T>::max();
+    constexpr T kMin = std::numeric_limits<T>::min();
+
+    // When shift >= kBits, value / 2^shift is in [-0.5, 0.5).
+    // Both HALF_EVEN (-0.5 -> 0) and HALF_UP = floor(x + 0.5) (-0.5 -> 0) round to 0.
+    if (shift >= kBits) {
+        return 0;
+    }
+
+    if (shift == 0 || value == 0) {
+        return value;
+    }
+
+    // shift < 0: saturating left shift without signed-shift UB or intermediate overflow.
+    // Guard shift <= -kBits first so -shift never overflows INT_MIN.
+    if (shift <= -kBits) {
+        return (value > 0) ? kMax : kMin;
+    }
+    const int s = -shift; // 1 <= s <= kBits - 1
+    if (value > 0) {
+        if (static_cast<UT>(value) > (static_cast<UT>(kMax) >> s)) {
+            return kMax;
+        }
+        return static_cast<T>(static_cast<UT>(value) << s);
+    }
+    const UT abs_val = static_cast<UT>(static_cast<UT>(0) - static_cast<UT>(value));
+    if (abs_val > static_cast<UT>(static_cast<UT>(1) << (kBits - 1 - s))) {
+        return kMin;
+    }
+    const UT shifted = static_cast<UT>(abs_val << s);
+    return static_cast<T>(static_cast<UT>(0) - shifted);
+}
+
+} // namespace detail
+
+/**
+ * @brief Loop-invariant right-shift rounder for 1 <= shift < sizeof(T) * 8.
+ *
+ * Precomputes rounding constants once outside a hot loop. Callers must check
+ * is_valid(shift) first and fall back to shift_and_round() otherwise.
+ * Setting NoOverflow = true allows HALF_UP to use (value + half) >> shift
+ * when the caller guarantees value + 2^(shift - 1) cannot overflow T.
+ */
+template <typename T, bool NoOverflow = false>
+struct RightShiftRounder {
+    static_assert(std::is_integral<T>::value && std::is_signed<T>::value,
+                  "RightShiftRounder requires a signed integer type");
+    using UT = typename std::make_unsigned<T>::type;
+    static constexpr int kBits = static_cast<int>(sizeof(T) * 8);
+
+    int shift;
+#if CONFIG_ROUND_HALF_EVEN_ENABLED
+    UT half;
+    UT mask;
+#else
+    UT half;
+    int shift_m1;
+#endif
+
+    static inline constexpr bool is_valid(int s)
+    {
+        return static_cast<unsigned>(s) - 1u < static_cast<unsigned>(kBits - 1);
+    }
+
+    inline explicit RightShiftRounder(int s) :
+        shift(s)
+#if CONFIG_ROUND_HALF_EVEN_ENABLED
+        ,
+        half(static_cast<UT>(static_cast<UT>(1) << (s - 1))),
+        mask(static_cast<UT>((half << 1) - 1))
+#else
+        ,
+        half(NoOverflow ? static_cast<UT>(static_cast<UT>(1) << (s - 1)) : static_cast<UT>(0)),
+        shift_m1(s - 1)
+#endif
+    {
+    }
+
+    inline T operator()(T value) const
+    {
+        const T q = static_cast<T>(value >> shift);
+#if CONFIG_ROUND_HALF_EVEN_ENABLED
+        const UT rem = static_cast<UT>(static_cast<UT>(value) & mask);
+        return static_cast<T>(q + static_cast<T>((rem + (static_cast<UT>(q) & 1)) > half));
+#else
+        if constexpr (NoOverflow) {
+            return static_cast<T>((value + static_cast<T>(half)) >> shift);
+        } else {
+            const T round_bit = static_cast<T>((static_cast<UT>(value) >> shift_m1) & 1);
+            return static_cast<T>(q + round_bit);
+        }
+#endif
+    }
+};
+
+/**
  * @brief round(shift(x)). Round strategies is same as round().
  *
  * @param value The Integer value.
- * @return int
+ * @return T
  */
 template <typename T>
-T shift_and_round(T value, int shift);
+inline T shift_and_round(T value, int shift)
+{
+    static_assert(std::is_integral<T>::value && std::is_signed<T>::value,
+                  "shift_and_round requires a signed integer type");
+
+    // Hot path: 1 <= shift <= kBits - 1 (single unsigned range check, UB-free even for INT_MIN).
+    if (__builtin_expect(RightShiftRounder<T>::is_valid(shift), 1)) {
+        return RightShiftRounder<T>(shift)(value);
+    }
+    return detail::shift_and_round_slow(value, shift);
+}
 
 /**
  * @brief Set memory zero.
@@ -280,49 +431,6 @@ bool operator!=(const PSRAMAllocator<T> &, const PSRAMAllocator<U> &)
 {
     return false;
 }
-
-/**
- * @brief Truncate the input into int8_t range.
- *
- * @tparam T supports all integer types
- * @param output as an output
- * @param input  as an input
- */
-template <typename T>
-void truncate(int8_t &output, T input)
-{
-    output = DL_CLIP(input, INT8_MIN, INT8_MAX);
-}
-
-/**
- * @brief Truncate the input into int16_t range.
- *
- * @tparam T supports all integer types
- * @param output as an output
- * @param input  as an input
- */
-template <typename T>
-void truncate(int16_t &output, T input)
-{
-    output = DL_CLIP(input, INT16_MIN, INT16_MAX);
-}
-
-template <typename T>
-void truncate(int32_t &output, T input)
-{
-    output = DL_CLIP(input, INT32_MIN, INT32_MAX);
-}
-
-template <typename T>
-void truncate(int64_t &output, T input)
-{
-    output = DL_CLIP(input, INT64_MIN, INT64_MAX);
-}
-
-// void truncate(int32_t &output, int64_t input)
-// {
-//     output = DL_CLIP(input, INT32_MIN, INT32_MAX);
-// }
 
 /**
  * @brief Generate 8bit lut table

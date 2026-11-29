@@ -9,7 +9,7 @@
     ee.src.q.qup \dest, \front, \back
     .endm
 
-    .text
+    .section .text.dl_tie728_s8_unaligned_matmul_kn, "ax", @progbits
     .align 4
     .global dl_tie728_s8_unaligned_matmul_kn
     .type   dl_tie728_s8_unaligned_matmul_kn, @function

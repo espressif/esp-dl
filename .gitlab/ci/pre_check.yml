@@ -12,6 +12,24 @@ check_readme_links:
   script:
     - python ${CI_PROJECT_DIR}/.gitlab/tool/check_readme_links.py
 
+check_conv_split_host:
+  extends:
+    - .pre_check_template
+    - .rules:pre_check:conv_split_host
+  allow_failure: false
+  script:
+    - python ${CI_PROJECT_DIR}/tools/host_test/test_conv_split.py
+
+check_strip_select_host:
+  extends:
+    - .pre_check_template
+    - .rules:pre_check:strip_select_host
+  allow_failure: false
+  before_script:
+    - pip install pyyaml
+  script:
+    - python ${CI_PROJECT_DIR}/tools/host_test/test_strip_select.py
+
 check_pre_commit:
   extends:
     - .pre_check_template

@@ -57,5 +57,9 @@ public:
 
     void print() { ESP_LOGI("RequantizeLinear", "quant_type: %s.", quant_type_to_string(quant_type)); }
 };
+
+using QuantizeLinear = RequantizeLinear;
+using DequantizeLinear = RequantizeLinear;
+
 } // namespace module
 } // namespace dl

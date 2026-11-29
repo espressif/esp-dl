@@ -874,7 +874,7 @@ static bool try_simd_transpose(T *output,
 
     if constexpr (std::is_same<T, int8_t>::value) {
         bool partial = false;
-#if CONFIG_PIE_V2_BOOST && CONFIG_IDF_TARGET_ESP32P4
+#if CONFIG_PIE_V2_BOOST
         const uintptr_t src_begin = reinterpret_cast<uintptr_t>(input);
         const uintptr_t dst_begin = reinterpret_cast<uintptr_t>(output);
         const bool separate =
