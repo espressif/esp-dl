@@ -1,7 +1,7 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/coco_pose:
-    version: "*"
+    version: "~0.4.3"
     override_path: "../../../models/coco_pose"
   espressif/esp32_p4_function_ev_board_noglib:
     version: "*"

@@ -49,6 +49,7 @@ menu "models: human_face_feat"
         string "human_face_feat model sdcard dir"
         default "models/s3" if IDF_TARGET_ESP32S3
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on HUMAN_FACE_FEAT_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.

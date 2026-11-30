@@ -1,7 +1,7 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/hand_gesture_recognition:
-    version: "*"
+    version: "~0.2.2"
     override_path: "../../../models/hand_gesture_recognition"
   espressif/esp32_p4_function_ev_board_noglib:
     version: "*"

@@ -1,4 +1,4 @@
-version: "0.3.3"
+version: "0.3.4"
 license: "MIT"
 description: pedestrian detect model.
 url: https://github.com/espressif/esp-dl/tree/master/models/pedestrian_detect

@@ -42,6 +42,7 @@ menu "models: hand_gesture_cls"
         string "hand_gesture_cls model sdcard dir"
         default "models/s3" if IDF_TARGET_ESP32S3
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on HAND_GESTURE_CLS_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.

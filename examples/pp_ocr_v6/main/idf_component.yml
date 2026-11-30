@@ -1,6 +1,6 @@
 dependencies:
   espressif/pp_ocr_v6:
-    version: "*"
+    version: "~0.1.2"
     override_path: "../../../models/pp_ocr_v6"
   espressif/esp32_p4_function_ev_board_noglib:
     version: "*"
