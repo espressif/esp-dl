@@ -1,6 +1,6 @@
 #include "dl_tie728_s8.S"
 
-    .text
+    .section .text.dl_tie728_s8_matmul_kn, "ax", @progbits
     .align 4
     .global dl_tie728_s8_matmul_kn
     .type   dl_tie728_s8_matmul_kn, @function

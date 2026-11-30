@@ -1,4 +1,3 @@
-#include "dl_compile_config.h"
 #include "dl_tie728_s16.S"
 
 
@@ -84,19 +83,18 @@
     # dilation_y_offset = (-(filter_width - 1) * dilation_x * input_channel_with_padding + dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T)
     # next_hw81 = (-(filter_width - 1) * dilation_x * input_channel_with_padding - (filter_height - 1) * dilation_y * input_width_with_padding * input_channel_with_padding) * sizeof(T) + 16
 
-    l32i \filter_ptr,        \args, 48
-    l32i \dilation_x_offset, \args, 124
-    l32i \dilation_y_offset, \args, 128
-    l32i \next_hw81,         \args, 132
-    l32i \c_div_x_1,         \args, 100
-    l32i \mac_shift,         \args, 64
+    l32i \filter_ptr, \args, 0
+    l32i \dilation_x_offset, \args, 48
+    l32i \dilation_y_offset, \args, 52
+    l32i \next_hw81, \args, 56
+    l32i \c_div_x_1, \args, 40
+    l32i \mac_shift, \args, 20
 .endm
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1_BIAS
+    .section .text.dl_tie728_s16_depthwise_conv2d_33c1_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_33c1_bias
     .type	dl_tie728_s16_depthwise_conv2d_33c1_bias, @function
     # .section .iram1
@@ -120,9 +118,7 @@ dl_tie728_s16_depthwise_conv2d_33c1_bias:
     # a15:
     tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
 
-    l32i a11, a4, 68  // bias_ptr
-    # l32i a12, a4, 76  // activation_alpha
-    # l32i a13, a4, 84  // activation_shift
+    l32i a11, a4, 24  // bias_ptr
 
     EE.VLD.128.XP q0, a3, a6
     EE.VLD.128.IP q1, a5, 16
@@ -142,14 +138,12 @@ dl_tie728_s16_depthwise_conv2d_33c1_bias:
     EE.VST.128.IP  q3, a2, 16
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1_BIAS_RELU
+    .section .text.dl_tie728_s16_depthwise_conv2d_33c1_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_33c1_bias_relu
     .type	dl_tie728_s16_depthwise_conv2d_33c1_bias_relu, @function
     # .section .iram1
@@ -173,9 +167,9 @@ dl_tie728_s16_depthwise_conv2d_33c1_bias_relu:
     # a15:
     tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
 
-    l32i a11, a4, 68  // bias_ptr
-    l32i a12, a4, 76  // activation_alpha
-    l32i a13, a4, 84  // activation_shift
+    l32i a11, a4, 24  // bias_ptr
+    movi a12, 0  // activation_alpha
+    movi a13, 0  // activation_shift
 
     EE.VLD.128.XP q0, a3, a6
     EE.VLD.128.IP q1, a5, 16
@@ -197,68 +191,15 @@ dl_tie728_s16_depthwise_conv2d_33c1_bias_relu:
     EE.VST.128.IP  q3, a2, 16
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1_BIAS_PRELU
+
+
+
+    .section .text.dl_tie728_s16_depthwise_conv2d_33c1, "ax", @progbits
     .align 4
-    .text
-    .global dl_tie728_s16_depthwise_conv2d_33c1_bias_prelu
-    .type	dl_tie728_s16_depthwise_conv2d_33c1_bias_prelu, @function
-    # .section .iram1
-dl_tie728_s16_depthwise_conv2d_33c1_bias_prelu:
-    .align      4
-    entry       sp,     16
-    # a2: int16_t *output_ptr
-    # a3: int16_t *input_ptr
-    # a4: void *args
-
-    # a5: int16_t *filter_ptr
-    # a6: input dilation x offset
-    # a7: input dilation y offset
-    # a8: next_hw81
-    # a9: c_div_x_1
-    # a10: mac_shift
-    # a11: bias_ptr
-    # a12: activation_alpha_ptr
-    # a13: activation_shift
-    # a14:
-    # a15:
-    tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
-
-    l32i a11, a4, 68  // bias_ptr
-    l32i a12, a4, 80  // activation_alpha_ptr
-    l32i a13, a4, 84  // activation_shift
-
-    EE.VLD.128.XP q0, a3, a6
-    EE.VLD.128.IP q1, a5, 16
-    EE.VLD.128.XP q2, a3, a6
-
-    loopgtz a9, 1f
-    EE.ZERO.QACC
-    tie728_s16_conv2d_128b_vector_bias  a11
-    tie728_s16_depthwise_conv2d_3381 q0, q1, q2, q3, q4, q5, a3, a5, a6, a7, a8
-    tie728_s16_vector_round_result  q3, a10, a15, q6
-    tie728_s16_conv2d_prelu  q3, q5, a12, a13
-    EE.VST.128.IP  q3, a2, 16
-1:
-    EE.ZERO.QACC
-    tie728_s16_conv2d_128b_vector_bias  a11
-    tie728_s16_depthwise_conv2d_3381_last q0, q1, q2, q3, a3, a5, a6, a7
-    tie728_s16_vector_round_result  q3, a10, a15, q6
-    tie728_s16_conv2d_prelu  q3, q5, a12, a13
-    EE.VST.128.IP  q3, a2, 16
-
-    retw
-#endif
-
-
-
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1
-    .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_33c1
     .type	dl_tie728_s16_depthwise_conv2d_33c1, @function
     # .section .iram1
@@ -282,10 +223,6 @@ dl_tie728_s16_depthwise_conv2d_33c1:
     # a15:
     tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
 
-    # l32i a11, a4, 68  // bias_ptr
-    # l32i a12, a4, 76  // activation_alpha
-    # l32i a13, a4, 84  // activation_shift
-
     EE.VLD.128.XP q0, a3, a6
     EE.VLD.128.IP q1, a5, 16
     EE.VLD.128.XP q2, a3, a6
@@ -302,14 +239,12 @@ dl_tie728_s16_depthwise_conv2d_33c1:
     EE.VST.128.IP  q3, a2, 16
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1_RELU
+    .section .text.dl_tie728_s16_depthwise_conv2d_33c1_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_33c1_relu
     .type	dl_tie728_s16_depthwise_conv2d_33c1_relu, @function
     # .section .iram1
@@ -333,9 +268,8 @@ dl_tie728_s16_depthwise_conv2d_33c1_relu:
     # a15:
     tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
 
-    # l32i a11, a4, 68  // bias_ptr
-    l32i a12, a4, 76  // activation_alpha
-    l32i a13, a4, 84  // activation_shift
+    movi a12, 0  // activation_alpha
+    movi a13, 0  // activation_shift
 
     EE.VLD.128.XP q0, a3, a6
     EE.VLD.128.IP q1, a5, 16
@@ -355,60 +289,10 @@ dl_tie728_s16_depthwise_conv2d_33c1_relu:
     EE.VST.128.IP  q3, a2, 16
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_33C1_PRELU
-    .align 4
-    .text
-    .global dl_tie728_s16_depthwise_conv2d_33c1_prelu
-    .type	dl_tie728_s16_depthwise_conv2d_33c1_prelu, @function
-    # .section .iram1
-dl_tie728_s16_depthwise_conv2d_33c1_prelu:
-    .align      4
-    entry       sp,     16
-    # a2: int16_t *output_ptr
-    # a3: int16_t *input_ptr
-    # a4: void *args
-
-    # a5: int16_t *filter_ptr
-    # a6: input dilation x offset
-    # a7: input dilation y offset
-    # a8: next_hw81
-    # a9: c_div_x_1
-    # a10: mac_shift
-    # a11:
-    # a12: activation_alpha_ptr
-    # a13: activation_shift
-    # a14:
-    # a15:
-    tie728_s16_depthwise_conv2d_33c1_load_args a4, a5, a6, a7, a8, a9, a10
-
-    # l32i a11, a4, 68  // bias_ptr
-    l32i a12, a4, 80  // activation_alpha_ptr
-    l32i a13, a4, 84  // activation_shift
-
-    EE.VLD.128.XP q0, a3, a6
-    EE.VLD.128.IP q1, a5, 16
-    EE.VLD.128.XP q2, a3, a6
-
-    loopgtz a9, 1f
-    EE.ZERO.QACC
-    tie728_s16_depthwise_conv2d_3381 q0, q1, q2, q3, q4, q5, a3, a5, a6, a7, a8
-    tie728_s16_vector_round_result  q3, a10, a15, q6
-    tie728_s16_conv2d_prelu  q3, q4, a12, a13
-    EE.VST.128.IP  q3, a2, 16
-1:
-    EE.ZERO.QACC
-    tie728_s16_depthwise_conv2d_3381_last q0, q1, q2, q3, a3, a5, a6, a7
-    tie728_s16_vector_round_result  q3, a10, a15, q6
-    tie728_s16_conv2d_prelu  q3, q4, a12, a13
-    EE.VST.128.IP  q3, a2, 16
-
-    retw
-#endif
 
 
 
@@ -487,7 +371,7 @@ dl_tie728_s16_depthwise_conv2d_33c1_prelu:
 
     # EE.ZERO.QACC
 
-    l32i \filter_h, \args, 52  # filter_height
+    l32i \filter_h, \args, 4  # filter_height
 
     blti \filter_w, 2, 9f
     EE.VLD.128.IP \filter_v0, \filter_ptr, 16
@@ -528,16 +412,15 @@ dl_tie728_s16_depthwise_conv2d_33c1_prelu:
 
 .macro tie728_s16_depthwise_conv2d_hwc1_load_args args filter_ptr dilation_x_offset dilation_y_offset next_hw81 c_div_x_1 mac_shift filter_w filter_w_rs1_1
     tie728_s16_depthwise_conv2d_33c1_load_args \args, \filter_ptr, \dilation_x_offset, \dilation_y_offset, \next_hw81, \c_div_x_1, \mac_shift
-    l32i \filter_w,         \args,  56
-    l32i \filter_w_rs1_1,   \args, 148
+    l32i \filter_w, \args,   8
+    l32i \filter_w_rs1_1, \args, 60
 .endm
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1_BIAS
+    .section .text.dl_tie728_s16_depthwise_conv2d_hwc1_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_hwc1_bias
     .type	dl_tie728_s16_depthwise_conv2d_hwc1_bias, @function
     # .section .iram1
@@ -560,15 +443,13 @@ dl_tie728_s16_depthwise_conv2d_hwc1_bias:
     # a14: bias_ptr
     # a15:
 
-    l32i a11, a4, 144
-    l32i a15, a4, 60
+    l32i a11, a4, 16
+    l32i a15, a4, 12
     EE.MOVI.32.Q q7, a11, 2
 
     tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
 
-    l32i a14, a4, 68  // bias_ptr
-    # l32i a14, a4,  80  // activation_alpha_ptr
-    # l32i a15, a4,  84  // activation_shift
+    l32i a14, a4, 24  // bias_ptr
 
 .Lhwc1_bias_loop:
     EE.ZERO.QACC
@@ -581,14 +462,12 @@ dl_tie728_s16_depthwise_conv2d_hwc1_bias:
     bgez a9, .Lhwc1_bias_loop
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1_BIAS_RELU
+    .section .text.dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu
     .type	dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu, @function
     # .section .iram1
@@ -611,15 +490,15 @@ dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu:
     # a14: bias_ptr
     # a15: activation_alpha
 
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
 
     tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
 
-    l32i a15, a4, 76  // activation_alpha
-    l32i a14, a4, 68  // bias_ptr
+    movi a15, 0  // activation_alpha
+    l32i a14, a4, 24  // bias_ptr
 
     EE.MOVI.32.Q q7, a10, 3
 
@@ -630,7 +509,7 @@ dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu:
     tie728_s16_depthwise_conv2d_hw81 q0, q1, q2, q3, q4, q5, a3, a5, a6, a7, a8, a11, a12, a13, a4, q7, a10
     EE.MOVI.32.A q7, a10, 3
     tie728_s16_vector_round_result  q0, a10, a11, q6
-    l32i a11, a4,  84  // activation_shift
+    movi a11, 0  // activation_shift
     tie728_s16_conv2d_relu  q0, a15, a11
     EE.VST.128.IP  q0, a2, 16
 
@@ -638,70 +517,16 @@ dl_tie728_s16_depthwise_conv2d_hwc1_bias_relu:
     bgez a9, .Lhwc1_bias_relu_loop
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1_BIAS_PRELU
+
+
+
+
+    .section .text.dl_tie728_s16_depthwise_conv2d_hwc1, "ax", @progbits
     .align 4
-    .text
-    .global dl_tie728_s16_depthwise_conv2d_hwc1_bias_prelu
-    .type	dl_tie728_s16_depthwise_conv2d_hwc1_bias_prelu, @function
-    # .section .iram1
-dl_tie728_s16_depthwise_conv2d_hwc1_bias_prelu:
-    .align      4
-    entry       sp,     16
-    # a2: int16_t *output_ptr
-    # a3: int16_t *input_ptr
-    # a4: void *args
-
-    # a5: int16_t *filter_ptr
-    # a6: input dilation x offset
-    # a7: input dilation y offset
-    # a8: next_hw81
-    # a9: c_div_x_1
-    # a10: mac_shift
-    # a11: filter_h, activation_shift
-    # a12: filter_w
-    # a13: filter_w_rs1_1
-    # a14: bias_ptr
-    # a15: activation_alpha_ptr
-
-    l32i a12, a4, 60
-    l32i a11, a4, 144
-    EE.MOVI.32.Q q7, a12, 1
-    EE.MOVI.32.Q q7, a11, 2
-
-    tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
-
-    l32i a15, a4, 80  // activation_alpha_ptr
-    l32i a14, a4, 68  // bias_ptr
-    EE.MOVI.32.Q q7, a10, 3
-
-.Lhwc1_bias_prelu_loop:
-    EE.MOVI.32.A q7, a10, 1
-    EE.ZERO.QACC
-    tie728_s16_conv2d_128b_vector_bias  a14
-    tie728_s16_depthwise_conv2d_hw81 q0, q1, q2, q3, q4, q5, a3, a5, a6, a7, a8, a11, a12, a13, a4, q7, a10
-    EE.MOVI.32.A q7, a10, 3
-    tie728_s16_vector_round_result  q0, a10, a11, q6
-    l32i a11, a4,  84  // activation_shift
-    tie728_s16_conv2d_prelu  q0, q2, a15, a11
-    EE.VST.128.IP  q0, a2, 16
-
-    addi a9, a9, -1
-    bgez a9, .Lhwc1_bias_prelu_loop
-
-    retw
-#endif
-
-
-
-
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1
-    .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_hwc1
     .type	dl_tie728_s16_depthwise_conv2d_hwc1, @function
     # .section .iram1
@@ -724,14 +549,11 @@ dl_tie728_s16_depthwise_conv2d_hwc1:
     # a14:
     # a15:
 
-    l32i a11, a4, 144
-    l32i a15, a4, 60
+    l32i a11, a4, 16
+    l32i a15, a4, 12
     EE.MOVI.32.Q q7, a11, 2
 
     tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
-
-    # l32i a14, a4,  80  // activation_alpha_ptr
-    # l32i a15, a4,  84  // activation_shift
 
 .Lhwc1_loop:
     EE.ZERO.QACC
@@ -743,14 +565,12 @@ dl_tie728_s16_depthwise_conv2d_hwc1:
     bgez a9, .Lhwc1_loop
 
     retw
-#endif
 
 
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1_RELU
+    .section .text.dl_tie728_s16_depthwise_conv2d_hwc1_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_depthwise_conv2d_hwc1_relu
     .type	dl_tie728_s16_depthwise_conv2d_hwc1_relu, @function
     # .section .iram1
@@ -773,15 +593,15 @@ dl_tie728_s16_depthwise_conv2d_hwc1_relu:
     # a14: activation_alpha
     # a15: activation_shift
 
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q7, a12, 1
     EE.MOVI.32.Q q7, a11, 2
 
     tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
 
-    l32i a14, a4,  76  // activation_alpha
-    l32i a15, a4,  84  // activation_shift
+    movi a14, 0  // activation_alpha
+    movi a15, 0  // activation_shift
 
     EE.MOVI.32.Q q7, a10, 3
 
@@ -798,59 +618,3 @@ dl_tie728_s16_depthwise_conv2d_hwc1_relu:
     bgez a9, .Lhwc1_relu_loop
 
     retw
-#endif
-
-
-
-
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_S16_DEPTHWISE_CONV2D_HWC1_PRELU
-    .align 4
-    .text
-    .global dl_tie728_s16_depthwise_conv2d_hwc1_prelu
-    .type	dl_tie728_s16_depthwise_conv2d_hwc1_prelu, @function
-    # .section .iram1
-dl_tie728_s16_depthwise_conv2d_hwc1_prelu:
-    .align      4
-    entry       sp,     16
-    # a2: int16_t *output_ptr
-    # a3: int16_t *input_ptr
-    # a4: void *args
-
-    # a5: int16_t *filter_ptr
-    # a6: input dilation x offset
-    # a7: input dilation y offset
-    # a8: next_hw81
-    # a9: c_div_x_1
-    # a10: mac_shift
-    # a11: filter_h, bias_ptr
-    # a12: filter_w
-    # a13: filter_w_rs1_1
-    # a14: activation_alpha_ptr
-    # a15: activation_shift
-
-    l32i a12, a4, 60
-    l32i a11, a4, 144
-    EE.MOVI.32.Q q7, a12, 1
-    EE.MOVI.32.Q q7, a11, 2
-
-    tie728_s16_depthwise_conv2d_hwc1_load_args a4, a5, a6, a7, a8, a9, a10, a12, a13
-
-    l32i a14, a4,  80  // activation_alpha_ptr
-    l32i a15, a4,  84  // activation_shift
-
-    EE.MOVI.32.Q q7, a10, 3
-
-.Lhwc1_prelu_loop:
-    EE.MOVI.32.A q7, a10, 1
-    EE.ZERO.QACC
-    tie728_s16_depthwise_conv2d_hw81 q0, q1, q2, q3, q4, q5, a3, a5, a6, a7, a8, a11, a12, a13, a4, q7, a10
-    EE.MOVI.32.A q7, a10, 3
-    tie728_s16_vector_round_result  q0, a10, a11, q6
-    tie728_s16_conv2d_prelu  q0, q1, a14, a15
-    EE.VST.128.IP  q0, a2, 16
-
-    addi a9, a9, -1
-    bgez a9, .Lhwc1_prelu_loop
-
-    retw
-#endif

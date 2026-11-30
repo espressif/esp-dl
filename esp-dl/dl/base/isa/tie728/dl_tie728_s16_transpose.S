@@ -8,11 +8,10 @@
 //
 // 8×8 tiles, 2-stage EE.VZIP butterfly. Each output row is two 64-bit halves.
 
+    .section .iram1.dl_tie728_s16_transpose, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_transpose
     .type   dl_tie728_s16_transpose, @function
-    .section .iram1
 dl_tie728_s16_transpose:
     .align 4
     entry   sp, 16

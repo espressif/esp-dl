@@ -28,8 +28,8 @@ static_assert(sizeof(MatMulArgs<int8_t>) == sizeof(MatMulArgs<int16_t>),
 template <typename feature_t>
 using accumulator_t = typename std::conditional<sizeof(feature_t) == 1, int32_t, int64_t>::type;
 
-template <typename feature_t>
-void matmul_c(const MatMulArgs<feature_t> &args, int32_t n_begin, int32_t n_end)
+template <typename feature_t, typename RoundFn>
+void matmul_c_loop(const MatMulArgs<feature_t> &args, int32_t n_begin, int32_t n_end, RoundFn &&round_fn)
 {
     using acc_t = accumulator_t<feature_t>;
 
@@ -42,12 +42,24 @@ void matmul_c(const MatMulArgs<feature_t> &args, int32_t n_begin, int32_t n_end)
             for (int32_t k = 0; k < args.k; ++k) {
                 acc += static_cast<acc_t>(a_row[k]) * b_col[k * args.b_stride];
             }
-            acc_t shifted = tool::shift_and_round<acc_t>(acc, args.mac_shift);
+            acc_t shifted = round_fn(acc);
             if (args.activation == ReLU && shifted < 0) {
                 shifted = 0;
             }
             tool::truncate(c_row[n], shifted);
         }
+    }
+}
+
+template <typename feature_t>
+void matmul_c(const MatMulArgs<feature_t> &args, int32_t n_begin, int32_t n_end)
+{
+    using acc_t = accumulator_t<feature_t>;
+    if (tool::RightShiftRounder<acc_t>::is_valid(args.mac_shift)) {
+        matmul_c_loop(args, n_begin, n_end, tool::RightShiftRounder<acc_t>(args.mac_shift));
+    } else {
+        matmul_c_loop(
+            args, n_begin, n_end, [s = args.mac_shift](acc_t acc) { return tool::shift_and_round<acc_t>(acc, s); });
     }
 }
 

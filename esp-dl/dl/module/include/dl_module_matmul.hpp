@@ -1,14 +1,8 @@
 #pragma once
 
-#include "dl_base_conv2d.hpp"
-#include "dl_base_conv_args.hpp"
-#include "dl_base_conv_select.hpp"
-#include "dl_base_depthwise_conv2d.hpp"
+#include "dl_base_conv.hpp"
 #include "dl_base_matmul.hpp"
 #include "dl_module_base.hpp"
-#include <typeinfo>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 namespace dl {
 namespace module {
@@ -22,8 +16,13 @@ private:
     activation_type_t
         m_activation; /*!< activation of MatMul, if you don't specify anything, no activation is applied */
     bool m_input1_native_kn;
-    bool m_running_native_kernel;
-    dl_kernel_erased_t m_fn[3] = {};
+    base::Conv m_conv;
+
+    template <typename T>
+    static void run_native_task(void *args)
+    {
+        base::matmul<T>(*static_cast<base::MatMulArgs<T> *>(args));
+    }
 
 public:
     /**
@@ -39,7 +38,7 @@ public:
         Module(name, MODULE_NON_INPLACE, quant_type),
         m_activation(activation),
         m_input1_native_kn(input1_native_kn),
-        m_running_native_kernel(false)
+        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1, quant_type)
     {
     }
 
@@ -123,35 +122,6 @@ public:
         return output_shapes;
     }
 
-    void forward_args(void *args)
-    {
-        if (m_running_native_kernel) {
-            if (quant_type == QUANT_TYPE_SYMM_8BIT) {
-                base::matmul<int8_t>(*static_cast<base::MatMulArgs<int8_t> *>(args));
-            } else if (quant_type == QUANT_TYPE_SYMM_16BIT) {
-                base::matmul<int16_t>(*static_cast<base::MatMulArgs<int16_t> *>(args));
-            }
-            return;
-        }
-
-        base::conv2d(args, quant_type, m_fn[0], m_fn[1], m_fn[2]);
-    }
-
-    void run_conv_args(base::ConvOpArgs &m_args)
-    {
-        int task_size = m_args.size();
-        if (task_size < 1 || !base::dl_conv_ensure_kernels(m_fn, m_args.get_args(0), 0, quant_type, "MatMul")) {
-            return;
-        }
-        if (task_size == 1) {
-            forward_args((void *)&m_args.get_args(0));
-        } else if (task_size == 2) {
-            module_forward_dual_core(this, (void *)&m_args.get_args(0), (void *)&m_args.get_args(1));
-        } else {
-            ESP_LOGE("MatMul", "Only support task size is 1 or 2, currently task size is %d", task_size);
-        }
-    }
-
     template <typename T>
     void run_native_matrix(
         const T *input0, const T *input1, T *output, int m, int n, int k, int mac_shift, runtime_mode_t mode)
@@ -181,7 +151,8 @@ public:
         base::MatMulArgs<T> args_bottom = args;
         args.row_end = m / 2;
         args_bottom.row_start = args.row_end;
-        module_forward_dual_core(this, static_cast<void *>(&args), static_cast<void *>(&args_bottom));
+        base::forward_dual_core(
+            &MatMul::run_native_task<T>, static_cast<void *>(&args), static_cast<void *>(&args_bottom));
     }
 
     template <typename T>
@@ -233,7 +204,6 @@ public:
         T *output_data = static_cast<T *>(output->get_element_ptr());
         const int mac_shift = output->exponent - input0->exponent - input1->exponent;
 
-        m_running_native_kernel = true;
         for (int batch = 0; batch < batch_count; ++batch) {
             int remainder = batch;
             int input0_batch_index = 0;
@@ -258,12 +228,10 @@ public:
                               mac_shift,
                               mode);
         }
-        m_running_native_kernel = false;
     }
 
     void forward_as_conv(ModelContext *context, runtime_mode_t mode)
     {
-        std::vector<int> padding(4, 0);
         TensorBase *input0 = context->get_tensor(m_inputs_index[0]);
         TensorBase *input1 = context->get_tensor(m_inputs_index[1]);
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
@@ -282,19 +250,7 @@ public:
             input1->set_shape({1, 1, k, n});
             output->set_shape({1, 1, m, n});
 
-            base::ConvOpArgs m_args(output,
-                                    input0,
-                                    padding,
-                                    input1 /*filter*/,
-                                    {1, 1} /*strides*/,
-                                    {1, 1} /*dilations*/,
-                                    1 /*group*/,
-                                    nullptr /*bias*/,
-                                    m_activation,
-                                    nullptr,
-                                    mode,
-                                    quant_type); // do not support PReLU and Leaky RelU
-            run_conv_args(m_args);
+            m_conv(input0, input1, nullptr, output, mode);
 
         } else {
             // batched matrix multiply
@@ -351,19 +307,7 @@ public:
                                           false /*deep*/,
                                           output->caps /*caps*/);
 
-                    base::ConvOpArgs m_args(&output_tmp,
-                                            input0,
-                                            padding,
-                                            &input1_tmp /*filter*/,
-                                            {1, 1} /*strides*/,
-                                            {1, 1} /*dilations*/,
-                                            1 /*group*/,
-                                            nullptr /*bias*/,
-                                            m_activation,
-                                            nullptr,
-                                            mode,
-                                            quant_type); // do not support PReLU and Leaky RelU
-                    run_conv_args(m_args);
+                    m_conv(input0, &input1_tmp, nullptr, &output_tmp, mode);
                 }
 
             } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 3) {
@@ -427,19 +371,7 @@ public:
                                           false /*deep*/,
                                           output->caps /*caps*/);
 
-                    base::ConvOpArgs m_args(&output_tmp,
-                                            &input0_tmp,
-                                            padding,
-                                            &input1_tmp /*filter*/,
-                                            {1, 1} /*strides*/,
-                                            {1, 1} /*dilations*/,
-                                            1 /*group*/,
-                                            nullptr /*bias*/,
-                                            m_activation,
-                                            nullptr,
-                                            mode,
-                                            quant_type); // do not support PReLU and Leaky RelU
-                    run_conv_args(m_args);
+                    m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
                 }
 
             } else if (std::max(origin_input0_shape.size(), origin_input1_shape.size()) == 4) {
@@ -523,19 +455,7 @@ public:
                                               false /*deep*/,
                                               output->caps /*caps*/);
 
-                        base::ConvOpArgs m_args(&output_tmp,
-                                                &input0_tmp,
-                                                padding,
-                                                &input1_tmp /*filter*/,
-                                                {1, 1} /*strides*/,
-                                                {1, 1} /*dilations*/,
-                                                1 /*group*/,
-                                                nullptr /*bias*/,
-                                                m_activation,
-                                                nullptr,
-                                                mode,
-                                                quant_type); // do not support PReLU and Leaky RelU
-                        run_conv_args(m_args);
+                        m_conv(&input0_tmp, &input1_tmp, nullptr, &output_tmp, mode);
                     }
                 }
 

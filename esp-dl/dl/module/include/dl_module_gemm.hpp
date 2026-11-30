@@ -1,14 +1,8 @@
 #pragma once
 
-#include "dl_base_conv2d.hpp"
-#include "dl_base_conv_args.hpp"
-#include "dl_base_conv_select.hpp"
-#include "dl_base_depthwise_conv2d.hpp"
+#include "dl_base_conv.hpp"
 #include "dl_module_base.hpp"
 #include <string>
-#include <typeinfo>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 namespace dl {
 namespace module {
@@ -19,9 +13,8 @@ namespace module {
  */
 class Gemm : public Module {
 private:
-    activation_type_t activation; /*!< activation of Gemm, if you don't specify anything, no activation is applied */
+    base::Conv m_conv;
     bool is_bias_reseted;
-    dl_kernel_erased_t m_fn[3] = {};
 
     void reset_bias(ModelContext *context)
     {
@@ -44,9 +37,10 @@ public:
      * @param name            name of module
      */
     Gemm(activation_type_t activation = Linear, const char *name = nullptr, quant_type_t quant_type = QUANT_TYPE_NONE) :
-        Module(name, MODULE_NON_INPLACE, quant_type), activation(activation)
+        Module(name, MODULE_NON_INPLACE, quant_type),
+        m_conv(activation, {0, 0, 0, 0}, {1, 1}, {1, 1}, 1, quant_type),
+        is_bias_reseted(false)
     {
-        is_bias_reseted = false;
     }
 
     /**
@@ -77,13 +71,10 @@ public:
         return {output_shape};
     }
 
-    void forward_args(void *args) { base::conv2d(args, quant_type, m_fn[0], m_fn[1], m_fn[2]); }
-
     void forward(ModelContext *context, runtime_mode_t mode = RUNTIME_MODE_AUTO)
     {
         reset_bias(context);
 
-        std::vector<int> padding(4, 0);
         TensorBase *input0 = context->get_tensor(m_inputs_index[0]);
         TensorBase *filter = context->get_tensor(m_inputs_index[1]);
         TensorBase *bias = nullptr;
@@ -96,31 +87,8 @@ public:
         input0->set_shape({1, 1, input0->get_size() / origin_input_shape.back(), origin_input_shape.back()});
         output->set_shape({1, 1, output->get_size() / origin_output_shape.back(), origin_output_shape.back()});
 
-        base::ConvOpArgs m_args(output,
-                                input0,
-                                padding,
-                                filter,
-                                {1, 1} /*strides*/,
-                                {1, 1} /*dilations*/,
-                                1 /*group*/,
-                                bias,
-                                this->activation,
-                                nullptr,
-                                mode,
-                                quant_type); // do not support PReLU and Leaky RelU
-        int task_size = m_args.size();
-        if (task_size < 1 || !base::dl_conv_ensure_kernels(m_fn, m_args.get_args(0), 0, quant_type, "Gemm")) {
-            input0->set_shape(origin_input_shape);
-            output->set_shape(origin_output_shape);
-            return;
-        }
-        if (task_size == 1) { // single task
-            forward_args((void *)&m_args.get_args(0));
-        } else if (task_size == 2) { // multi task, use semaphore to maintain synchronization.
-            module_forward_dual_core(this, (void *)&m_args.get_args(0), (void *)&m_args.get_args(1));
-        } else {
-            ESP_LOGE("Gemm", "Only support task size is 1 or 2, currently task size is %d", task_size);
-        }
+        m_conv(input0, filter, bias, output, mode);
+
         input0->set_shape(origin_input_shape);
         output->set_shape(origin_output_shape);
     }
@@ -163,7 +131,7 @@ public:
     {
         ESP_LOGI("Gemm",
                  "activation: %s, quant_type: %s.",
-                 activation_type_to_string(activation),
+                 activation_type_to_string(m_conv.activation()),
                  quant_type_to_string(quant_type));
     }
 };

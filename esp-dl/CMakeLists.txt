@@ -1,14 +1,16 @@
 idf_build_get_property(target IDF_TARGET)
 
-# Runtime / image / audio stay in SRC_DIRS. NN kernels in dl/base and
-# dl/base/isa are added in esp_dl_compile_finalize() from spec/ops.yml.
-# dl/base/dl_kernel.cpp is always added there.
-set(src_dirs        ./dl/tool/src
-                    ./dl/tensor/src
-                    ./dl/math/src
+# All C++ and target ISA sources are compiled into libesp-dl.a; unreferenced
+# modules and kernels are stripped at link time by --gc-sections together with
+# the generated dl_module_register.inc and dl_<base>_select.inc tables.
+set(src_dirs        ./fbs_loader/src
                     ./dl/model/src
                     ./dl/module/src
-                    ./fbs_loader/src
+                    ./dl/tensor/src
+                    ./dl/math/src
+                    ./dl/tool/src
+                    ./dl/base
+                    ./dl/base/kernel
                     ./vision/detect
                     ./vision/image
                     ./vision/recognition
@@ -21,8 +23,8 @@ set(include_dirs    ./dl
                     ./dl/tool/include
                     ./dl/tensor/include
                     ./dl/base
+                    ./dl/base/kernel
                     ./dl/base/isa
-                    ./dl/base/isa/c
                     ./dl/math/include
                     ./dl/model/include
                     ./dl/module/include
@@ -36,29 +38,29 @@ set(include_dirs    ./dl
                     ./audio/speech_features
                     )
 
-if(CONFIG_IDF_TARGET_ARCH_RISCV)
-    list(APPEND include_dirs    dl/base/isa/riscv)
-endif()
-
 if(CONFIG_IDF_TARGET_ESP32)
-    list(APPEND src_dirs        dl/tool/isa/xtensa)
-    list(APPEND include_dirs    dl/base/isa/xtensa)
+    list(APPEND src_dirs        dl/tool/isa/xtensa
+                                dl/base/isa/xtensa
+                                dl/base/isa/xtensa/mac16)
 
 elseif(CONFIG_IDF_TARGET_ESP32S2)
+    list(APPEND src_dirs        dl/base/isa/xtensa)
 
 elseif(CONFIG_IDF_TARGET_ESP32S3)
-    list(APPEND src_dirs        dl/tool/isa/xtensa)
-    list(APPEND src_dirs        dl/tool/isa/tie728)
+    list(APPEND src_dirs        dl/tool/isa/xtensa
+                                dl/tool/isa/tie728
+                                dl/base/isa/tie728
+                                ./vision/image/isa/tie728)
     list(APPEND include_dirs    dl/base/isa/tie728)
-    list(APPEND include_dirs    dl/base/isa/xtensa)
-    list(APPEND src_dirs        ./vision/image/isa/tie728)
-
-elseif(CONFIG_IDF_TARGET_ESP32C3)
 
 elseif(CONFIG_IDF_TARGET_ESP32P4 OR CONFIG_IDF_TARGET_ESP32S31)
-    list(APPEND src_dirs        dl/tool/isa/esp32p4)
+    list(APPEND src_dirs        dl/tool/isa/esp32p4
+                                dl/base/isa/esp32p4
+                                ./vision/image/isa/esp32p4)
     list(APPEND include_dirs    dl/base/isa/esp32p4)
-    list(APPEND src_dirs        ./vision/image/isa/esp32p4)
+
+elseif(CONFIG_IDF_TARGET_ARCH_RISCV)
+    list(APPEND src_dirs        dl/base/isa/riscv)
 endif()
 
 set(requires        dl_fft
@@ -75,10 +77,10 @@ set(requires        dl_fft
 idf_component_register(SRC_DIRS ${src_dirs} EXCLUDE_SRCS ${exclude_srcs} INCLUDE_DIRS ${include_dirs} REQUIRES ${requires})
 
 # Pack/strip must run AFTER every model component's CMakeLists has called
-# esp_dl_compile_add_*. Same defer point as esp-dl_flasher (end of the
+# esp_dl_strip_add(). Same defer point as esp-dl_flasher (end of the
 # top-level source directory).
-include(${COMPONENT_DIR}/cmake/compile_finalize.cmake)
-cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL esp_dl_compile_finalize)
+include(${COMPONENT_DIR}/cmake/strip_finalize.cmake)
+cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL esp_dl_strip_finalize)
 
 component_compile_options(-ffast-math -O3 -Wno-error=format=-Wno-format)
 add_prebuilt_library(fbs_model fbs_loader/lib/${IDF_TARGET}/libfbs_model.a)

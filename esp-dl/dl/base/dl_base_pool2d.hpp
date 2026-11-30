@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dl_base.hpp"
+#include <climits>
 
 namespace dl {
 namespace base {

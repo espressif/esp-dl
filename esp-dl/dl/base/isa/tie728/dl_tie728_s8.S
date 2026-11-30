@@ -17,15 +17,6 @@
 .endm
 
 
-.macro dl_tie728_s8_last_store_data tmp_q, output_v, tmp_a, c_remainder_bytes
-    movi \tmp_a, 15
-    sub  \tmp_a, \tmp_a, \c_remainder_bytes
-    movi \c_remainder_bytes, 0
-    EE.SLCXXP.2Q \tmp_q, \output_v, \tmp_a, \c_remainder_bytes #left shift to make the rest part 0
-    EE.SRCXXP.2Q \output_v, \tmp_q, \tmp_a, \c_remainder_bytes #right shift to lower bits
-.endm
-
-
 .macro dl_tie728_s8_store_remainder output_v, tmp_a0, tmp_a1, tmp_a2, tmp_a3, output_ptr, remainder_c
     EE.MOVI.32.A \output_v, \tmp_a0, 0
 615: # remainder_c == 15, 0x1111
@@ -384,13 +375,11 @@
 
 
 .macro tie728_s8_unaligned_conv2d_operation_type operation_type mac_shift bias_ptr activation_shift activation_alpha args
-    movi \operation_type, 0
 0: // per-layer or per-channel
-    bltz \mac_shift, 1f
-    j 2f
-    1: //per_channel
-        l32i \mac_shift, \args, 104 // filter_channel_factor address
-        addi \operation_type, \operation_type, 6
+    l32i \operation_type, \args, 28 // mac_shift_ptr
+    beqz \operation_type, 2f        // per-layer: operation_type == 0
+    mov \mac_shift, \operation_type
+    movi \operation_type, 6         // per-channel
 
 2: // bias
     beqz \bias_ptr, 3f // no bias
@@ -404,7 +393,7 @@
             j 5f
 
         4:
-            l32i \activation_alpha, \args, 76  // load activation_alpha
+            movi \activation_alpha, 0  // load activation_alpha
             addi \operation_type, \operation_type, 1 // Relu or LeakyReLU
 
 5: //put operation type in \operation_type

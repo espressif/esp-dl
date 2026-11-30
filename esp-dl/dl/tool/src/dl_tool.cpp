@@ -47,62 +47,6 @@ int round_half_up(double value)
     return (int)floor(value + 0.5);
 }
 
-template <typename T>
-T shift_and_round_half_even(T value, int shift)
-{
-    T ret = 0;
-
-    if (shift <= 0) {
-        int64_t shifted = 0;
-        shifted = static_cast<int64_t>(value) << -shift;
-        tool::truncate(ret, shifted);
-    } else {
-        T shifted = value >> shift;
-        T remainder = value & ((static_cast<T>(1) << shift) - 1);
-        T half = (static_cast<T>(1)) << (shift - 1);
-
-        if (remainder > half) {
-            shifted += 1;
-        } else if (remainder == half) {
-            if ((shifted & 1) != 0) {
-                shifted += 1;
-            }
-        }
-        ret = shifted;
-    }
-    return ret;
-}
-
-template <typename T>
-T shift_and_round_half_up(T value, int shift)
-{
-    int64_t shifted = 0;
-    T ret = 0;
-
-    if (shift <= 0) {
-        shifted = (static_cast<int64_t>(value)) << -shift;
-        tool::truncate(ret, shifted);
-    } else {
-        int64_t half = (static_cast<int64_t>(1)) << (shift - 1);
-        shifted = (value + half) >> shift;
-        ret = static_cast<T>(shifted);
-    }
-    return ret;
-}
-
-template <typename T>
-T shift_and_round(T value, int shift)
-{
-#if CONFIG_ROUND_HALF_EVEN_ENABLED
-    return shift_and_round_half_even(value, shift);
-#else
-    return shift_and_round_half_up(value, shift);
-#endif
-}
-
-template int32_t shift_and_round(int32_t value, int shift);
-template int64_t shift_and_round(int64_t value, int shift);
-
 void set_zero(void *ptr, const int n)
 {
 #if CONFIG_PIE_V1_BOOST

@@ -34,7 +34,7 @@ struct DualCoreWorkerRuntime {
     StackType_t task_stacks[kWorkerCount][kWorkerStackBytes / sizeof(StackType_t)] = {};
     TaskHandle_t task_handles[kWorkerCount] = {nullptr, nullptr};
     DualCoreWorkerTaskArgs task_args[kWorkerCount] = {};
-    Module *op = nullptr;
+    base::dual_core_task_t task_fn[kWorkerCount] = {nullptr, nullptr};
     void *args[kWorkerCount] = {nullptr, nullptr};
 };
 
@@ -46,10 +46,10 @@ void DualCoreWorkerTask(void *arg)
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         __sync_synchronize();
-        Module *op = runtime->op;
+        base::dual_core_task_t task_fn = runtime->task_fn[slot];
         void *task_args = runtime->args[slot];
-        if (op != nullptr) {
-            op->forward_args(task_args);
+        if (task_fn != nullptr) {
+            task_fn(task_args);
         }
         xSemaphoreGive(runtime->completion);
     }
@@ -147,40 +147,70 @@ void Module::run(std::vector<dl::TensorBase *> inputs, std::vector<dl::TensorBas
     context.release_tensors();
 }
 
+namespace {
+struct ModuleDualCoreTask {
+    Module *op;
+    void *args;
+    static void run(void *p)
+    {
+        auto *task = static_cast<ModuleDualCoreTask *>(p);
+        task->op->forward_args(task->args);
+    }
+};
+} // namespace
+
 void module_forward_dual_core(Module *op, void *args1, void *args2)
 {
+    ModuleDualCoreTask t0{op, args1};
+    ModuleDualCoreTask t1{op, args2};
+    base::forward_dual_core(&ModuleDualCoreTask::run, &t0, &t1);
+}
+
+} // namespace module
+
+namespace base {
+
+void forward_dual_core(dual_core_task_t task_fn1, void *args1, dual_core_task_t task_fn2, void *args2)
+{
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    auto &runtime = GetDualCoreWorkerRuntime();
+    auto &runtime = module::GetDualCoreWorkerRuntime();
     xSemaphoreTake(runtime.dispatch_mutex, portMAX_DELAY);
     while (xSemaphoreTake(runtime.completion, 0) == pdTRUE) {
     }
 
     const UBaseType_t current_priority = uxTaskPriorityGet(xTaskGetCurrentTaskHandle());
-    for (size_t i = 0; i < kWorkerCount; ++i) {
+    for (size_t i = 0; i < module::kWorkerCount; ++i) {
         vTaskPrioritySet(runtime.task_handles[i], current_priority);
     }
 
-    runtime.op = op;
+    runtime.task_fn[0] = task_fn1;
+    runtime.task_fn[1] = task_fn2;
     runtime.args[0] = args1;
     runtime.args[1] = args2;
     __sync_synchronize();
 
-    for (size_t i = 0; i < kWorkerCount; ++i) {
+    for (size_t i = 0; i < module::kWorkerCount; ++i) {
         xTaskNotifyGive(runtime.task_handles[i]);
     }
-    for (size_t i = 0; i < kWorkerCount; ++i) {
+    for (size_t i = 0; i < module::kWorkerCount; ++i) {
         xSemaphoreTake(runtime.completion, portMAX_DELAY);
     }
 
-    runtime.op = nullptr;
+    runtime.task_fn[0] = nullptr;
+    runtime.task_fn[1] = nullptr;
     runtime.args[0] = nullptr;
     runtime.args[1] = nullptr;
     xSemaphoreGive(runtime.dispatch_mutex);
 #else
-    op->forward_args(args1);
-    op->forward_args(args2);
+    task_fn1(args1);
+    task_fn2(args2);
 #endif
 }
 
-} // namespace module
+void forward_dual_core(dual_core_task_t task_fn, void *args1, void *args2)
+{
+    forward_dual_core(task_fn, args1, task_fn, args2);
+}
+
+} // namespace base
 } // namespace dl

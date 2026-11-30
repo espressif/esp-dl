@@ -35,26 +35,6 @@ inline feature_t quant_inline(float input, float inv_scale)
 constexpr int kBilinearQBits = 14;
 constexpr int32_t kBilinearQOne = 1 << kBilinearQBits;
 
-// tool::shift_and_round is only instantiated in dl_tool.cpp, so it costs a
-// call per output element. Same arithmetic, same rounding mode.
-inline int32_t shift_round_inline(int32_t value, int shift)
-{
-    if (shift <= 0) {
-        return value << -shift;
-    }
-#if CONFIG_ROUND_HALF_EVEN_ENABLED
-    int32_t shifted = value >> shift;
-    const int32_t remainder = value & ((static_cast<int32_t>(1) << shift) - 1);
-    const int32_t half = static_cast<int32_t>(1) << (shift - 1);
-    if (remainder > half || (remainder == half && (shifted & 1) != 0)) {
-        shifted += 1;
-    }
-    return shifted;
-#else
-    return (value + (static_cast<int32_t>(1) << (shift - 1))) >> shift;
-#endif
-}
-
 // Quantise one interpolation ratio to Q14. linear_coeffs guarantees
 // ratio in [0, 1], so the clamp only absorbs the rounding at the ends.
 inline int32_t bilinear_weight_q14(float ratio)
@@ -202,24 +182,12 @@ struct alignas(16) resizeLinearTapsType {
 };
 #endif
 
-inline void resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
+template <typename RoundFn>
+inline void resize_linear_2d_q14_loop(
+    const resizeArgsType<int8_t> &args, const int *in_xp, const int *x_weight, int shift, RoundFn round_fn)
 {
-    int in_x, in_y;
-    float x_ratio_0, x_ratio_1, y_ratio_0, y_ratio_1;
-
-    int *in_xp = reinterpret_cast<int *>(args.cache);
-    int *x_weight = in_xp + args.output_width;
-    for (int x = 0; x < args.output_width; x++) {
-        linear_coeffs(x, in_x, x_ratio_0, x_ratio_1, args.input_width, args.scale_w_inv, args.align_corners);
-        in_xp[x] = in_x;
-        const int32_t w0 = bilinear_weight_q14(x_ratio_0);
-        x_weight[x * 2] = w0;
-        x_weight[x * 2 + 1] = kBilinearQOne - w0;
-    }
-
-    // The four taps sum to 1<<kBilinearQBits, so the accumulator peaks at
-    // (1<<kBilinearQBits) * 127 and stays well inside int32.
-    const int shift = kBilinearQBits - (args.input_exponent - args.output_exponent);
+    int in_y;
+    float y_ratio_0, y_ratio_1;
     const int in_y_stride = args.input_width * args.input_channel;
     const int channel = args.input_channel;
 
@@ -241,6 +209,8 @@ inline void resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
         taps.c_div_16 = channel / 16;
         taps.shift = shift;
     }
+#else
+    (void)shift;
 #endif
 
     for (int y = 0; y < args.output_height; y++) {
@@ -291,14 +261,49 @@ inline void resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
                 continue;
             }
 #endif
+            const int32_t w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3];
             for (int c = 0; c < channel; c++) {
-                const int32_t acc = w[0] * static_cast<int32_t>(input_x0_y0[c]) +
-                    w[1] * static_cast<int32_t>(input_x1_y0[c]) + w[2] * static_cast<int32_t>(input_x0_y1[c]) +
-                    w[3] * static_cast<int32_t>(input_x1_y1[c]);
-                output_x_y[c] =
-                    static_cast<int8_t>(DL_CLIP(shift_round_inline(acc, shift), DL_QUANT8_MIN, DL_QUANT8_MAX));
+                const int32_t acc = w0 * static_cast<int32_t>(input_x0_y0[c]) +
+                    w1 * static_cast<int32_t>(input_x1_y0[c]) + w2 * static_cast<int32_t>(input_x0_y1[c]) +
+                    w3 * static_cast<int32_t>(input_x1_y1[c]);
+                const int32_t v = round_fn(acc);
+                output_x_y[c] = static_cast<int8_t>(DL_CLIP(v, DL_QUANT8_MIN, DL_QUANT8_MAX));
             }
         }
+    }
+}
+
+__attribute__((noinline, cold)) void resize_linear_2d_q14_slow(const resizeArgsType<int8_t> &args,
+                                                               const int *in_xp,
+                                                               const int *x_weight,
+                                                               int shift)
+{
+    resize_linear_2d_q14_loop(
+        args, in_xp, x_weight, shift, [shift](int32_t acc) { return tool::shift_and_round(acc, shift); });
+}
+
+inline void resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
+{
+    int in_x;
+    float x_ratio_0, x_ratio_1;
+
+    int *in_xp = reinterpret_cast<int *>(args.cache);
+    int *x_weight = in_xp + args.output_width;
+    for (int x = 0; x < args.output_width; x++) {
+        linear_coeffs(x, in_x, x_ratio_0, x_ratio_1, args.input_width, args.scale_w_inv, args.align_corners);
+        in_xp[x] = in_x;
+        const int32_t w0 = bilinear_weight_q14(x_ratio_0);
+        x_weight[x * 2] = w0;
+        x_weight[x * 2 + 1] = kBilinearQOne - w0;
+    }
+
+    // The four taps sum to 1<<kBilinearQBits, so |acc| <= 128 * (1<<14) = 2^21;
+    // for any 1 <= shift <= 31, acc + (1 << (shift - 1)) cannot overflow int32_t.
+    const int shift = kBilinearQBits - (args.input_exponent - args.output_exponent);
+    if (__builtin_expect(tool::RightShiftRounder<int32_t, true>::is_valid(shift), 1)) {
+        resize_linear_2d_q14_loop(args, in_xp, x_weight, shift, tool::RightShiftRounder<int32_t, true>(shift));
+    } else {
+        resize_linear_2d_q14_slow(args, in_xp, x_weight, shift);
     }
 }
 

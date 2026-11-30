@@ -6,11 +6,10 @@
 
 #include "dl_tie728_s8.S"
 
+    .section .iram1.dl_tie728_s8_max_pool2d_22c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_max_pool2d_22c1
     .type   dl_tie728_s8_max_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s8_max_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -48,11 +47,10 @@ dl_tie728_s8_max_pool2d_22c1:
 
 
 
+    .section .iram1.dl_tie728_s8_unaligned_max_pool2d_22c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_max_pool2d_22c1
     .type   dl_tie728_s8_unaligned_max_pool2d_22c1, @function
-    .section .iram1
 dl_tie728_s8_unaligned_max_pool2d_22c1:
     .align      4
     entry       sp,     16
@@ -228,11 +226,10 @@ dl_tie728_s8_unaligned_max_pool2d_22c1_end:
 .endm
 
 
+    .section .iram1.dl_tie728_s8_max_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_max_pool2d_hwc1
-    .type	dl_tie728_s8_max_pool2d, @function
-    .section .iram1
+    .type	dl_tie728_s8_max_pool2d_hwc1, @function
 dl_tie728_s8_max_pool2d_hwc1:
     .align      4
     entry       sp,     16
@@ -308,11 +305,10 @@ dl_tie728_s8_max_pool2d_h1_small_channel:
 
 
 
+    .section .iram1.dl_tie728_s8_unaligned_max_pool2d_hwc1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_max_pool2d_hwc1
     .type   dl_tie728_s8_unaligned_max_pool2d_hwc1, @function
-    .section .iram1
 dl_tie728_s8_unaligned_max_pool2d_hwc1:
     .align      4
     entry       sp,     16

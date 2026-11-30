@@ -17,7 +17,7 @@ Core deep learning modules and tools, divided into submodules:
   Interfaces for 60+ neural network operators (convolution, pooling, activation, etc.). Files: ``dl_module_base.hpp``, ``dl_module_conv.hpp``, ``dl_module_pool.hpp``, ``dl_module_relu.hpp``, etc.
 
 * **base**
-  Implements operations for chips (esp32, esp32s3, esp32p4) with ISA-specific assembly support. Includes operator implementations in ``dl_base_conv2d.cpp/hpp``, ``dl_base_avg_pool2d.cpp/hpp``, etc., and ISA-specific code in ``isa/`` subdirectories.
+  Implements operations for chips (esp32, esp32s3, esp32p4) with ISA-specific assembly support. Includes operator implementations in ``dl_base_conv.cpp/hpp``, ``dl_base_avg_pool2d.cpp/hpp``, etc., and ISA-specific code in ``isa/`` subdirectories.
 
 * **math**
   Mathematical operations (matrix functions). Files: ``dl_math.hpp`` and ``dl_math_matrix.hpp``.

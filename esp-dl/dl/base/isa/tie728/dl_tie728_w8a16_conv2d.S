@@ -1,4 +1,3 @@
-#include "dl_compile_config.h"
 #include "dl_tie728_s16.S"
 
 
@@ -61,16 +60,15 @@
 
 
 .macro tie728_w8a16_conv2d_11cn_load_args args filter_ptr c_div_x_1 n_rs3 mac_shift
-    l32i \n_rs3,      \args,  96  // output_channel_div_8
-    l32i \mac_shift,  \args,  64  // mac_shift
-    l32i \filter_ptr, \args,  48  // filter
-    l32i \c_div_x_1,  \args, 100  // input_channel / 8 - 1
+    l32i \n_rs3, \args,  48  // output_channel_div_8
+    l32i \mac_shift, \args,  20  // mac_shift
+    l32i \filter_ptr, \args,   0  // filter
+    l32i \c_div_x_1, \args, 40  // input_channel / 8 - 1
 .endm
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_11CN_BIAS
+    .section .text.dl_tie728_w8a16_conv2d_11cn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_11cn_bias
     .type   dl_tie728_w8a16_conv2d_11cn_bias, @function
 dl_tie728_w8a16_conv2d_11cn_bias:
@@ -88,7 +86,7 @@ dl_tie728_w8a16_conv2d_11cn_bias:
     # a15: moving_input_ptr
     # q2: zero for vcmp.lt.s8
     tie728_w8a16_conv2d_11cn_load_args a4, a5, a6, a7, a8
-    l32i a11, a4, 68
+    l32i a11, a4, 24
     EE.ZERO.Q q2
 
 .Lw8a16_11cn_bias_loop:
@@ -101,12 +99,10 @@ dl_tie728_w8a16_conv2d_11cn_bias:
     addi a7, a7, -1
     bnez a7, .Lw8a16_11cn_bias_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_11CN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_conv2d_11cn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_11cn_bias_relu
     .type   dl_tie728_w8a16_conv2d_11cn_bias_relu, @function
 dl_tie728_w8a16_conv2d_11cn_bias_relu:
@@ -114,9 +110,9 @@ dl_tie728_w8a16_conv2d_11cn_bias_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_11cn_load_args a4, a5, a6, a7, a8
-    l32i a11, a4, 68
-    l32i a12, a4, 76
-    l32i a13, a4, 84
+    l32i a11, a4, 24
+    movi a12, 0
+    movi a13, 0
     EE.ZERO.Q q2
 
 .Lw8a16_11cn_bias_relu_loop:
@@ -130,12 +126,10 @@ dl_tie728_w8a16_conv2d_11cn_bias_relu:
     addi a7, a7, -1
     bnez a7, .Lw8a16_11cn_bias_relu_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_11CN
+    .section .text.dl_tie728_w8a16_conv2d_11cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_11cn
     .type   dl_tie728_w8a16_conv2d_11cn, @function
 dl_tie728_w8a16_conv2d_11cn:
@@ -154,12 +148,10 @@ dl_tie728_w8a16_conv2d_11cn:
     addi a7, a7, -1
     bnez a7, .Lw8a16_11cn_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_11CN_RELU
+    .section .text.dl_tie728_w8a16_conv2d_11cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_11cn_relu
     .type   dl_tie728_w8a16_conv2d_11cn_relu, @function
 dl_tie728_w8a16_conv2d_11cn_relu:
@@ -167,8 +159,8 @@ dl_tie728_w8a16_conv2d_11cn_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_11cn_load_args a4, a5, a6, a7, a8
-    l32i a12, a4, 76
-    l32i a13, a4, 84
+    movi a12, 0
+    movi a13, 0
     EE.ZERO.Q q2
 
 .Lw8a16_11cn_relu_loop:
@@ -181,7 +173,6 @@ dl_tie728_w8a16_conv2d_11cn_relu:
     addi a7, a7, -1
     bnez a7, .Lw8a16_11cn_relu_loop
     retw
-#endif
 
 
 ############################################################################################################################################################
@@ -220,14 +211,13 @@ dl_tie728_w8a16_conv2d_11cn_relu:
 
 .macro tie728_w8a16_conv2d_hwcn_load_args args filter_ptr c_div_x_1 n_rs3 mac_shift dilation_x_offset dilation_y_offset
     tie728_w8a16_conv2d_11cn_load_args \args, \filter_ptr, \c_div_x_1, \n_rs3, \mac_shift
-    l32i \dilation_x_offset, \args, 108
-    l32i \dilation_y_offset, \args, 112
+    l32i \dilation_x_offset, \args, 56
+    l32i \dilation_y_offset, \args, 60
 .endm
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_33CN_BIAS
+    .section .text.dl_tie728_w8a16_conv2d_33cn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_33cn_bias
     .type   dl_tie728_w8a16_conv2d_33cn_bias, @function
 dl_tie728_w8a16_conv2d_33cn_bias:
@@ -235,7 +225,7 @@ dl_tie728_w8a16_conv2d_33cn_bias:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a11, a4, 68
+    l32i a11, a4, 24
     EE.ZERO.Q q2
 
 .Lw8a16_33cn_bias_loop:
@@ -248,12 +238,10 @@ dl_tie728_w8a16_conv2d_33cn_bias:
     addi a7, a7, -1
     bnez a7, .Lw8a16_33cn_bias_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_33CN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_conv2d_33cn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_33cn_bias_relu
     .type   dl_tie728_w8a16_conv2d_33cn_bias_relu, @function
 dl_tie728_w8a16_conv2d_33cn_bias_relu:
@@ -261,9 +249,9 @@ dl_tie728_w8a16_conv2d_33cn_bias_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a11, a4, 68
-    l32i a12, a4, 76
-    l32i a13, a4, 84
+    l32i a11, a4, 24
+    movi a12, 0
+    movi a13, 0
     EE.ZERO.Q q2
 
 .Lw8a16_33cn_bias_relu_loop:
@@ -277,12 +265,10 @@ dl_tie728_w8a16_conv2d_33cn_bias_relu:
     addi a7, a7, -1
     bnez a7, .Lw8a16_33cn_bias_relu_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_33CN
+    .section .text.dl_tie728_w8a16_conv2d_33cn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_33cn
     .type   dl_tie728_w8a16_conv2d_33cn, @function
 dl_tie728_w8a16_conv2d_33cn:
@@ -301,12 +287,10 @@ dl_tie728_w8a16_conv2d_33cn:
     addi a7, a7, -1
     bnez a7, .Lw8a16_33cn_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_33CN_RELU
+    .section .text.dl_tie728_w8a16_conv2d_33cn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_33cn_relu
     .type   dl_tie728_w8a16_conv2d_33cn_relu, @function
 dl_tie728_w8a16_conv2d_33cn_relu:
@@ -314,8 +298,8 @@ dl_tie728_w8a16_conv2d_33cn_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a12, a4, 76
-    l32i a13, a4, 84
+    movi a12, 0
+    movi a13, 0
     EE.ZERO.Q q2
 
 .Lw8a16_33cn_relu_loop:
@@ -328,7 +312,6 @@ dl_tie728_w8a16_conv2d_33cn_relu:
     addi a7, a7, -1
     bnez a7, .Lw8a16_33cn_relu_loop
     retw
-#endif
 
 
 ############################################################################################################################################################
@@ -337,9 +320,9 @@ dl_tie728_w8a16_conv2d_33cn_relu:
 ####
 ############################################################################################################################################################
 .macro tie728_w8a16_conv2d_hwc8 input_v0 filter_v filter_hi zero_v input_ptr filter_ptr c_div_x_1 dilation_x_offset dilation_y_offset filter_h filter_w args filter_offset_q
-    l32i \filter_h, \args, 52
+    l32i \filter_h, \args, 4
     1:
-        l32i \filter_w, \args, 56
+        l32i \filter_w, \args, 8
         beqi \filter_w, 1, 3f
         2:
             tie728_w8a16_conv2d_11c8 \input_v0, \filter_v, \filter_hi, \zero_v, \input_ptr, \filter_ptr, \c_div_x_1
@@ -358,9 +341,8 @@ dl_tie728_w8a16_conv2d_33cn_relu:
 .endm
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_HWCN_BIAS
+    .section .text.dl_tie728_w8a16_conv2d_hwcn_bias, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_hwcn_bias
     .type   dl_tie728_w8a16_conv2d_hwcn_bias, @function
 dl_tie728_w8a16_conv2d_hwcn_bias:
@@ -368,11 +350,11 @@ dl_tie728_w8a16_conv2d_hwcn_bias:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q6, a12, 1
     EE.MOVI.32.Q q6, a11, 2
-    l32i a13, a4, 68
+    l32i a13, a4, 24
     EE.ZERO.Q q2
 
 .Lw8a16_hwcn_bias_loop:
@@ -385,12 +367,10 @@ dl_tie728_w8a16_conv2d_hwcn_bias:
     addi a7, a7, -1
     bnez a7, .Lw8a16_hwcn_bias_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_HWCN_BIAS_RELU
+    .section .text.dl_tie728_w8a16_conv2d_hwcn_bias_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_hwcn_bias_relu
     .type   dl_tie728_w8a16_conv2d_hwcn_bias_relu, @function
 dl_tie728_w8a16_conv2d_hwcn_bias_relu:
@@ -398,12 +378,12 @@ dl_tie728_w8a16_conv2d_hwcn_bias_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q6, a12, 1
     EE.MOVI.32.Q q6, a11, 2
-    l32i a13, a4, 68
-    l32i a14, a4, 76
+    l32i a13, a4, 24
+    movi a14, 0
     EE.ZERO.Q q2
 
 .Lw8a16_hwcn_bias_relu_loop:
@@ -411,19 +391,17 @@ dl_tie728_w8a16_conv2d_hwcn_bias_relu:
     EE.ZERO.QACC
     tie728_s16_conv2d_128b_vector_bias a13
     tie728_w8a16_conv2d_hwc8 q0, q1, q3, q2, a15, a5, a6, a9, a10, a11, a12, a4, q6
-    l32i a11, a4, 84
+    movi a11, 0
     tie728_s16_vector_round_result q0, a8, a15, q3
     tie728_s16_conv2d_relu q0, a14, a11
     EE.VST.128.IP q0, a2, 16
     addi a7, a7, -1
     bnez a7, .Lw8a16_hwcn_bias_relu_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_HWCN
+    .section .text.dl_tie728_w8a16_conv2d_hwcn, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_hwcn
     .type   dl_tie728_w8a16_conv2d_hwcn, @function
 dl_tie728_w8a16_conv2d_hwcn:
@@ -431,8 +409,8 @@ dl_tie728_w8a16_conv2d_hwcn:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q6, a12, 1
     EE.MOVI.32.Q q6, a11, 2
     EE.ZERO.Q q2
@@ -446,12 +424,10 @@ dl_tie728_w8a16_conv2d_hwcn:
     addi a7, a7, -1
     bnez a7, .Lw8a16_hwcn_loop
     retw
-#endif
 
 
-#if DL_COMPILE_ALL || DL_KERNEL_DL_TIE728_W8A16_CONV2D_HWCN_RELU
+    .section .text.dl_tie728_w8a16_conv2d_hwcn_relu, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_w8a16_conv2d_hwcn_relu
     .type   dl_tie728_w8a16_conv2d_hwcn_relu, @function
 dl_tie728_w8a16_conv2d_hwcn_relu:
@@ -459,12 +435,12 @@ dl_tie728_w8a16_conv2d_hwcn_relu:
     entry sp, 16
 
     tie728_w8a16_conv2d_hwcn_load_args a4, a5, a6, a7, a8, a9, a10
-    l32i a12, a4, 60
-    l32i a11, a4, 144
+    l32i a12, a4, 12
+    l32i a11, a4, 16
     EE.MOVI.32.Q q6, a12, 1
     EE.MOVI.32.Q q6, a11, 2
-    l32i a13, a4, 76
-    l32i a14, a4, 84
+    movi a13, 0
+    movi a14, 0
     EE.ZERO.Q q2
 
 .Lw8a16_hwcn_relu_loop:
@@ -477,4 +453,3 @@ dl_tie728_w8a16_conv2d_hwcn_relu:
     addi a7, a7, -1
     bnez a7, .Lw8a16_hwcn_relu_loop
     retw
-#endif

@@ -1,4 +1,4 @@
-    .text
+    .section .text.dl_tie728_s8_lut, "ax", @progbits
     .global dl_tie728_s8_lut
     .type   dl_tie728_s8_lut, @function
     .balign 4
@@ -62,6 +62,7 @@ dl_tie728_s8_lut:
 
     .size dl_tie728_s8_lut, .-dl_tie728_s8_lut
 
+    .section .text.dl_tie728_s16_lut_nearest_neighbor, "ax", @progbits
     .global dl_tie728_s16_lut_nearest_neighbor
     .type   dl_tie728_s16_lut_nearest_neighbor, @function
     .balign 4

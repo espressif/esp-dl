@@ -170,6 +170,31 @@
   - "esp-dl/dl/base/**/*"
   - "test_apps/dl_pie_func/**/*"
 
+.patterns-test_apps_esp_dl: &patterns-test_apps_esp_dl
+  - "test_apps/esp-dl/**/*"
+
+.patterns-esp-dl_spec: &patterns-esp-dl_spec
+  - "esp-dl/spec/**/*"
+  - "esp-dl/cmake/**/*"
+
+.patterns-conv_split_host: &patterns-conv_split_host
+  - "esp-dl/CMakeLists.txt"
+  - "esp-dl/dl/dl_define*.hpp"
+  - "esp-dl/dl/base/dl_base.hpp"
+  - "esp-dl/dl/base/dl_base_conv.*"
+  - "esp-dl/dl/base/kernel/dl_conv_*"
+  - "tools/host_test/**/*"
+
+.patterns-strip_select_host: &patterns-strip_select_host
+  - "esp-dl/CMakeLists.txt"
+  - "esp-dl/dl/dl_define*.hpp"
+  - "esp-dl/dl/base/dl_base.hpp"
+  - "esp-dl/dl/base/kernel/**/*"
+  - "esp-dl/dl/module/include/**/*"
+  - "esp-dl/spec/**/*"
+  - "esp-dl/cmake/**/*"
+  - "tools/host_test/**/*"
+
 ##############
 # if anchors #
 ##############
@@ -218,6 +243,10 @@
       changes: *patterns-esp-dl_dl
     - <<: *if-dev-push
       changes: *patterns-esp-dl_fbs_loader
+    - <<: *if-dev-push
+      changes: *patterns-esp-dl_spec
+    - <<: *if-dev-push
+      changes: *patterns-test_apps_esp_dl
     - <<: *if-dev-push
       changes: *patterns-tool_ops_test
     - <<: *if-dev-push
@@ -528,6 +557,24 @@
     - <<: *if-label-pre_check
     - <<: *if-dev-push
       changes: *patterns-docs_md
+
+.rules:pre_check:conv_split_host:
+  rules:
+    - <<: *if-protected
+    - <<: *if-label-pre_check
+    - <<: *if-dev-push
+      changes: *patterns-conv_split_host
+    - <<: *if-dev-push
+      changes: *patterns-gitlab-ci
+
+.rules:pre_check:strip_select_host:
+  rules:
+    - <<: *if-protected
+    - <<: *if-label-pre_check
+    - <<: *if-dev-push
+      changes: *patterns-strip_select_host
+    - <<: *if-dev-push
+      changes: *patterns-gitlab-ci
 
 # rules for docs
 .rules:build:docs:

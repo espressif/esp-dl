@@ -1,8 +1,8 @@
 #include "dl_esp32p4_s8.S"
 #include "dl_esp32p4_common.S"
 
+    .section .text.dl_esp32p4_s8_resize_nearest_2x2_c1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_resize_nearest_2x2_c1
     .type dl_esp32p4_s8_resize_nearest_2x2_c1, @function
 dl_esp32p4_s8_resize_nearest_2x2_c1:
@@ -56,7 +56,7 @@ dl_esp32p4_s8_resize_nearest_2x2_c1:
 
 
 
-    .text
+    .section .text.dl_esp32p4_s8_resize_nearest_c1, "ax", @progbits
     .align 2
     .global dl_esp32p4_s8_resize_nearest_c1
     .type   dl_esp32p4_s8_resize_nearest_c1, @function
@@ -114,8 +114,8 @@ dl_esp32p4_s8_resize_nearest_c1:
 
 
 
+    .section .text.dl_esp32p4_s8_unaligned_resize_nearest_2x2_c1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_unaligned_resize_nearest_2x2_c1
     .type dl_esp32p4_s8_unaligned_resize_nearest_2x2_c1, @function
 dl_esp32p4_s8_unaligned_resize_nearest_2x2_c1:
@@ -187,7 +187,7 @@ dl_esp32p4_s8_unaligned_resize_nearest_2x2_c1_remainder:
 
 
 
-    .text
+    .section .text.dl_esp32p4_s8_unaligned_resize_nearest_c1, "ax", @progbits
     .align 2
     .global dl_esp32p4_s8_unaligned_resize_nearest_c1
     .type   dl_esp32p4_s8_unaligned_resize_nearest_c1, @function
@@ -305,8 +305,8 @@ dl_esp32p4_s8_unaligned_resize_nearest_c1:
 ####
 ############################################################################################################################################################
 
+    .section .text.dl_esp32p4_s8_resize_linear_taps, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_resize_linear_taps
     .type   dl_esp32p4_s8_resize_linear_taps, @function
 dl_esp32p4_s8_resize_linear_taps:

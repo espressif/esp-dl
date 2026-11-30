@@ -1,5 +1,5 @@
 /* void dl_esp32p4_dotprod_i16k16o32(int32_t *out2_int16, int16_t *in1_int16, int16_t *in2_int16, int shift, int n); */
-    .text
+    .section .text.dl_esp32p4_dotprod_i16k16o32, "ax", @progbits
     .global dl_esp32p4_dotprod_i16k16o32
     .type   dl_esp32p4_dotprod_i16k16o32, @function
     #.section .iram1
@@ -64,7 +64,7 @@ dl_esp32p4_dotprod_i16k16o32:
 
 
 /* void dl_esp32p4_dotprod_i16k16o16(int16_t *out2_int16, int16_t *in1_int16, int16_t *in2_int16, int shift, int n); */
-    .text
+    .section .text.dl_esp32p4_dotprod_i16k16o16, "ax", @progbits
     .global dl_esp32p4_dotprod_i16k16o16
     .type   dl_esp32p4_dotprod_i16k16o16, @function
     #.section .iram1
@@ -137,7 +137,7 @@ dl_esp32p4_dotprod_i16k16o16:
     ret
 
 /* void dl_esp32p4_dotprod_i16k8o16(int16_t *out2_int16, int16_t *in1_int8, int16_t *in2_int16, int shift, int n); */
-    .text
+    .section .text.dl_esp32p4_dotprod_i16k8o16, "ax", @progbits
     .global dl_esp32p4_dotprod_i16k8o16
     .type   dl_esp32p4_dotprod_i16k8o16, @function
     #.section .iram1
@@ -193,7 +193,7 @@ dl_esp32p4_dotprod_i16k8o16:
 
 
 /* void dl_esp32p4_dotprod_i8k8o16(int16_t *out2_int16, int8_t *in1_int8, int8_t *in2_int8, int shift, int n); */
-    .text
+    .section .text.dl_esp32p4_dotprod_i8k8o16, "ax", @progbits
     .global dl_esp32p4_dotprod_i8k8o16
     .type   dl_esp32p4_dotprod_i8k8o16, @function
     #.section .iram1
@@ -273,7 +273,7 @@ dl_esp32p4_dotprod_i8k8o16:
 /* The PIE SIMD extension only supports integer datatypes, so the float dot   */
 /* product is implemented with the RISC-V single-precision FPU. The main loop  */
 /* is unrolled by 4 with four independent accumulators to hide fmadd latency.  */
-    .text
+    .section .text.dl_esp32p4_dotprod_f32, "ax", @progbits
     .global dl_esp32p4_dotprod_f32
     .type   dl_esp32p4_dotprod_f32, @function
     #.section .iram1
@@ -342,7 +342,7 @@ dl_esp32p4_dotprod_f32:
  * 16-byte block into qD and advances p.
  * Exact-multiple-of-32 and remainder paths avoid reading past the input.
  */
-    .text
+    .section .text.dl_esp32p4_mat_vecs_i8k8o16, "ax", @progbits
     .global dl_esp32p4_mat_vecs_i8k8o16
     .type   dl_esp32p4_mat_vecs_i8k8o16, @function
     #.section .iram1

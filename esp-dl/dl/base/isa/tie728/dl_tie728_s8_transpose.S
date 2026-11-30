@@ -8,11 +8,10 @@
 //
 // 8×16 tiles, 3-stage EE.VZIP butterfly, store order 0,4,2,6,1,5,3,7.
 
+    .section .iram1.dl_tie728_s8_transpose, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_transpose
     .type   dl_tie728_s8_transpose, @function
-    .section .iram1
 dl_tie728_s8_transpose:
     .align 4
     entry   sp, 16
@@ -112,11 +111,10 @@ dl_tie728_s8_transpose:
 // S3 128-bit load/store force 16-byte alignment, so the SIMD paths require
 // K%16==0 (consecutive blocks stay aligned). Other K uses a word/byte copy.
 
+    .section .iram1.dl_tie728_block_transpose, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_block_transpose
     .type   dl_tie728_block_transpose, @function
-    .section .iram1
 dl_tie728_block_transpose:
     .align 4
     entry   sp, 16
@@ -267,11 +265,10 @@ dl_tie728_block_transpose:
     .size dl_tie728_block_transpose, .-dl_tie728_block_transpose
 
 
+    .section .iram1.dl_tie728_s16_block_transpose, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s16_block_transpose
     .type   dl_tie728_s16_block_transpose, @function
-    .section .iram1
 dl_tie728_s16_block_transpose:
     .align 4
     entry   sp, 16

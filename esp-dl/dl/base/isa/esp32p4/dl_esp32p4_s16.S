@@ -98,18 +98,6 @@
     esp.vst.h.64.ip \output_v, \output_ptr, 8
 .endm
 
-.macro dl_esp32p4_128b_last_store_data tmp_q, output_v, tmp_a, c_remainder_bytes
-    beqz \c_remainder_bytes, 600f
-    li \tmp_a, 15
-    sub  \tmp_a, \tmp_a, \c_remainder_bytes
-    li \c_remainder_bytes, 0
-    esp.slcxxp.2q \tmp_q, \output_v, \tmp_a, \c_remainder_bytes #left shift to make the rest part 0
-    esp.srcxxp.2q \output_v, \tmp_q, \tmp_a, \c_remainder_bytes #right shift to lower bits
-600:
-.endm
-
-
-
 .macro dl_esp32p4_s16_store_remainder  vector_data, c_remainder, tmp_a, output_ptr
 607:    # remainder == 7, 0x111
     andi \tmp_a, \c_remainder, 4

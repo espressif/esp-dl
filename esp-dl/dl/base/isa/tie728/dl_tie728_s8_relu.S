@@ -1,10 +1,9 @@
 #include "dl_tie728_s8.S"
 
+    .section .iram1.dl_tie728_s8_relu_11c, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_relu_11c
     .type   dl_tie728_s8_relu_11c, @function
-    .section .iram1
 dl_tie728_s8_relu_11c:
     .align 4
     entry sp, 16
@@ -55,11 +54,10 @@ dl_tie728_s8_relu_11c:
 
 
 
+    .section .iram1.dl_tie728_s8_unaligned_relu_11c, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_relu_11c
     .type   dl_tie728_s8_unaligned_relu_11c, @function
-    .section .iram1
 dl_tie728_s8_unaligned_relu_11c:
     .align 4
     entry sp, 16

@@ -1,7 +1,7 @@
 #include "dl_tie728_s8.S"
 
+    .section .text.dl_tie728_s8_resize_nearest_2x2_c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_resize_nearest_2x2_c1
     .type dl_tie728_s8_resize_nearest_2x2_c1, @function
 dl_tie728_s8_resize_nearest_2x2_c1:
@@ -49,7 +49,7 @@ dl_tie728_s8_resize_nearest_2x2_c1:
 
 
 
-    .text
+    .section .text.dl_tie728_s8_resize_nearest_c1, "ax", @progbits
     .align 4
     .global dl_tie728_s8_resize_nearest_c1
     .type   dl_tie728_s8_resize_nearest_c1, @function
@@ -97,8 +97,8 @@ dl_tie728_s8_resize_nearest_c1:
 
 
 
+    .section .text.dl_tie728_s8_unaligned_resize_nearest_2x2_c1, "ax", @progbits
     .align 4
-    .text
     .global dl_tie728_s8_unaligned_resize_nearest_2x2_c1
     .type dl_tie728_s8_unaligned_resize_nearest_2x2_c1, @function
 dl_tie728_s8_unaligned_resize_nearest_2x2_c1:
@@ -164,7 +164,7 @@ dl_tie728_s8_unaligned_resize_nearest_2x2_c1_remainder:
 
 
 
-    .text
+    .section .text.dl_tie728_s8_unaligned_resize_nearest_c1, "ax", @progbits
     .align 4
     .global dl_tie728_s8_unaligned_resize_nearest_c1
     .type   dl_tie728_s8_unaligned_resize_nearest_c1, @function

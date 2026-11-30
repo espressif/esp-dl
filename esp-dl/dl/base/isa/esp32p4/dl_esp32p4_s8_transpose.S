@@ -21,7 +21,7 @@
 // Throughput: ~1,040 MB/s on ESP32-P4 (14.6× scalar)
 // Validated 48/48 on silicon.
 
-    .text
+    .section .text.dl_esp32p4_s8_transpose, "ax", @progbits
     .global dl_esp32p4_s8_transpose
     .type   dl_esp32p4_s8_transpose, @function
     .balign 4
@@ -144,6 +144,7 @@ dl_esp32p4_s8_transpose:
 // Validated on ESP32-P4 silicon.
 // ===================================================================
 
+    .section .text.dl_esp32p4_block_transpose, "ax", @progbits
     .global dl_esp32p4_block_transpose
     .type   dl_esp32p4_block_transpose, @function
     .balign 4

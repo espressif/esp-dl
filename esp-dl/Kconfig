@@ -1,0 +1,11 @@
+menu "ESP-DL"
+
+    config ESPDL_COMPILE_STRIP
+        bool "Enable compile-time operator and kernel stripping"
+        default n
+        help
+            Strip unused operators and kernels based on esp_dl_strip_add()
+            declarations in CMakeLists.txt. When disabled, all operators and
+            kernels are included in the build.
+
+endmenu

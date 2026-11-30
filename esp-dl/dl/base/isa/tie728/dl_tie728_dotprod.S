@@ -1,5 +1,5 @@
 /* void dl_tie728_dotprod_i8k8o16(int16_t *output_ptr, int8_t *input0_ptr, int8_t *input1_ptr, int shift, int n, int64_t rounding_offset) */
-    .text
+    .section .text.dl_tie728_dotprod_i8k8o16, "ax", @progbits
     .align 4
     .global dl_tie728_dotprod_i8k8o16
     .type   dl_tie728_dotprod_i8k8o16, @function
@@ -52,10 +52,9 @@ dl_tie728_dotprod_i8k8o16:
 
 
 /* void dl_tie728_dotprod_i16k16o16(int16_t *output_ptr, int16_t *input0_ptr, int16_t *input1_ptr, int shift, int n); */
-    .text
+    .section .iram1.dl_tie728_dotprod_i16k16o16, "ax", @progbits
     .global dl_tie728_dotprod_i16k16o16
     .type   dl_tie728_dotprod_i16k16o16, @function
-    .section .iram1
     .align 4
 dl_tie728_dotprod_i16k16o16:
     /* a2 = int32_t *z
@@ -115,7 +114,7 @@ dl_tie728_dotprod_i16k16o16:
 /* scalar tail loop to process the remaining (n % 4) elements, so any length  */
 /* is handled at full speed (unlike esp-dsp, which falls back to a slow       */
 /* scalar loop whenever n % 4 != 0).                                          */
-    .text
+    .section .text.dl_tie728_dotprod_f32, "ax", @progbits
     .align 4
     .global dl_tie728_dotprod_f32
     .type   dl_tie728_dotprod_f32, @function
@@ -208,7 +207,7 @@ dl_tie728_dotprod_f32_scalar:
     }
 **/
 
-    .text
+    .section .text.dl_tie728_vsmul_s16f32, "ax", @progbits
     .align 4
     .global dl_tie728_vsmul_s16f32
     .type   dl_tie728_vsmul_s16f32, @function
@@ -261,7 +260,7 @@ dl_tie728_vsmul_s16f32:
     }
 **/
 
-    .text
+    .section .text.dl_tie728_vsmul_s8f32, "ax", @progbits
     .align 4
     .global dl_tie728_vsmul_s8f32
     .type   dl_tie728_vsmul_s8f32, @function

@@ -7,8 +7,8 @@
 #include "dl_esp32p4_s8.S"
 #include "dl_esp32p4_common.S"
 
+    .section .text.dl_esp32p4_s8_max_pool2d_22c1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_max_pool2d_22c1
     .type   dl_esp32p4_s8_max_pool2d_22c1, @function
     #.section .iram1
@@ -54,8 +54,8 @@ dl_esp32p4_s8_max_pool2d_22c1:
 
 
 
+    .section .text.dl_esp32p4_s8_unaligned_max_pool2d_22c1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_unaligned_max_pool2d_22c1
     .type   dl_esp32p4_s8_unaligned_max_pool2d_22c1, @function
     #.section .iram1
@@ -254,10 +254,10 @@ dl_esp32p4_s8_unaligned_max_pool2d_22c1_end:
 .endm
 
 
+    .section .text.dl_esp32p4_s8_max_pool2d_hwc1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_max_pool2d_hwc1
-    .type	dl_esp32p4_s8_max_pool2d, @function
+    .type	dl_esp32p4_s8_max_pool2d_hwc1, @function
     #.section .iram1
 dl_esp32p4_s8_max_pool2d_hwc1:
     .align      2
@@ -347,8 +347,8 @@ dl_esp32p4_s8_max_pool2d_h1_small_channel:
 
 
 
+    .section .text.dl_esp32p4_s8_unaligned_max_pool2d_hwc1, "ax", @progbits
     .align 2
-    .text
     .global dl_esp32p4_s8_unaligned_max_pool2d_hwc1
     .type   dl_esp32p4_s8_unaligned_max_pool2d_hwc1, @function
     #.section .iram1
