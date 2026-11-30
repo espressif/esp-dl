@@ -14,7 +14,6 @@ jobs:
         uses: espressif/upload-components-ci-action@v1
         with:
           directories: >
-            esp-dl;
             models/cat_detect;
             models/coco_detect;
             models/coco_pose;
@@ -33,5 +32,6 @@ jobs:
             models/person_reid;
             models/pp_ocr_v6;
             tools/dl_fft;
+            esp-dl;
           namespace: "espressif"
           api_token: ${{ secrets.IDF_COMPONENT_API_TOKEN }}

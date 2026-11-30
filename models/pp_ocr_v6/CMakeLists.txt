@@ -15,11 +15,16 @@ set(packed_model ${BUILD_DIR}/espdl_models/pp_ocr_v6.espdl)
 
 idf_component_register(SRC_DIRS ${src_dirs} INCLUDE_DIRS ${include_dirs} REQUIRES ${requires})
 
-if (NOT CONFIG_PP_OCR_V6_MODEL_IN_SDCARD)
-    if (IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s31")
-        set(models_dir ${COMPONENT_DIR}/models/p4)
-    endif()
+if (IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s31")
+    set(models_dir ${COMPONENT_DIR}/models/p4)
+endif()
 
+set(strip_models)
+if (CONFIG_PP_OCR_V6_MODEL_IN_SDCARD)
+    if (models_dir)
+        file(GLOB strip_models "${models_dir}/*.espdl")
+    endif()
+else()
     file(MAKE_DIRECTORY ${BUILD_DIR}/espdl_models)
     # Detection is required by PPOCRV6 and has no runtime model choice, so it
     # must always be present in every non-SD-card package.
@@ -51,4 +56,12 @@ if (NOT CONFIG_PP_OCR_V6_MODEL_IN_SDCARD)
         add_dependencies(flash pp_ocr_v6_model)
         esptool_py_flash_to_partition(flash "pp_ocr_v6" ${packed_model})
     endif()
+    if (models_dir)
+        set(strip_models ${models})
+    endif()
+endif()
+
+if (strip_models AND espdl_dir AND EXISTS "${espdl_dir}/cmake/strip.cmake")
+    include(${espdl_dir}/cmake/strip.cmake)
+    esp_dl_strip_add(${strip_models})
 endif()

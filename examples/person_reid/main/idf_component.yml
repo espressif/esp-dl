@@ -1,7 +1,7 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/person_reid:
-    version: "*"
+    version: "~0.1.2"
     override_path: "../../../models/person_reid"
   espressif/esp32_p4_function_ev_board_noglib:
     version: "*"

@@ -86,6 +86,10 @@ add_definitions(-DMODEL_SYMBOL_STR="${RAW_SYMBOL}")
 # FIX: Ninja error fix by setting cmake_dir explicitly
 set(cmake_dir ${espdl_dir}/fbs_loader/cmake)
 include(${cmake_dir}/utilities.cmake)
+if (EXISTS "${espdl_dir}/cmake/strip.cmake")
+    include(${espdl_dir}/cmake/strip.cmake)
+    esp_dl_strip_add(${FINAL_PATH})
+endif()
 
 # Embed Binary with 16-byte alignment
 target_add_aligned_binary_data(${COMPONENT_LIB} "${FINAL_PATH}" BINARY)
