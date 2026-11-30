@@ -40,6 +40,7 @@ menu "models: speaker_verification"
     config SPEAKER_VERIFICATION_MODEL_SDCARD_DIR
         string "speaker_verification model sdcard dir"
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on SPEAKER_VERIFICATION_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.

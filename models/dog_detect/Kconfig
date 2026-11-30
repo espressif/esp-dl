@@ -49,6 +49,7 @@ menu "models: dog_detect"
         string "dog_detect model sdcard dir"
         default "models/s3" if IDF_TARGET_ESP32S3
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on DOG_DETECT_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.

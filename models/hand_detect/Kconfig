@@ -41,6 +41,7 @@ menu "models: hand_detect"
         string "hand_detect model sdcard dir"
         default "models/s3" if IDF_TARGET_ESP32S3
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on HAND_DETECT_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.

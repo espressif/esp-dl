@@ -88,6 +88,7 @@ menu "models: pp_ocr_v6"
     config PP_OCR_V6_MODEL_SDCARD_DIR
         string "pp_ocr_v6 model sdcard dir"
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on PP_OCR_V6_MODEL_IN_SDCARD
         help
             Directory of PP-OCRv6 models relative to sdcard mount point.

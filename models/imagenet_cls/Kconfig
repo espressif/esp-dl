@@ -41,6 +41,7 @@ menu "models: imagenet_cls"
         string "imagenet_cls model sdcard dir"
         default "models/s3" if IDF_TARGET_ESP32S3
         default "models/p4" if IDF_TARGET_ESP32P4
+        default "models/p4" if IDF_TARGET_ESP32S31
         depends on IMAGENET_CLS_MODEL_IN_SDCARD
         help
             Directory of models relative to sdcard mount point.
