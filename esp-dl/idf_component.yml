@@ -31,6 +31,7 @@ examples:
   - path: ../examples/hand_gesture_recognition
   - path: ../examples/human_face_detect
   - path: ../examples/human_face_recognition
+  - path: ../examples/ltdetrv2
   - path: ../examples/mobilenetv2_cls
   - path: ../examples/motion_detect
   - path: ../examples/pedestrian_detect

@@ -14,9 +14,11 @@ namespace module {
  */
 void ModuleCreator::register_dl_modules()
 {
-    if (creators.empty()) {
-#include "dl_module_register.inc"
+    if (m_core_registered) {
+        return;
     }
+    m_core_registered = true;
+#include "dl_module_register.inc"
 }
 
 } // namespace module

@@ -46,7 +46,10 @@ std::vector<elemwiseArgsType<in_feature_t, out_feature_t>> get_elemwise_operatio
     // This runs on every forward, so the working shapes are kept in fixed-size
     // stack arrays. Going through std::vector here cost four heap round trips
     // per call, which dominated the run time of small element-wise tensors.
-    constexpr int kMaxDims = 4;
+    // Rank accepted before broadcast merge. The loops below still stop at 4D;
+    // a rank-5 Mul/Add (deformable-attention sampling locations) collapses to
+    // <=4 here. Raising this does not add a 5D kernel.
+    constexpr int kMaxDims = 5;
     const std::vector<int> &output_shape_ref = output->get_shape();
     const std::vector<int> &input0_shape_ref = input0->get_shape();
     const std::vector<int> &input1_shape_ref = input1->get_shape();

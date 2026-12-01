@@ -82,6 +82,9 @@
 .patterns-model_person_reid: &patterns-model_person_reid
   - "models/person_reid/**/*"
 
+.patterns-model_ltdetrv2: &patterns-model_ltdetrv2
+  - "models/ltdetrv2/**/*"
+
 # examples folder, in the alphabetic order
 .patterns-example_human_face_recognition: &patterns-example_human_face_recognition
   - "examples/human_face_recognition/**/*"
@@ -130,6 +133,9 @@
 
 .patterns-example_person_reid: &patterns-example_person_reid
 - "examples/person_reid/**/*"
+
+.patterns-example_ltdetrv2: &patterns-example_ltdetrv2
+  - "examples/ltdetrv2/**/*"
 
 .patterns-example_how_to_run_model: &patterns-example_how_to_run_model
 - "examples/tutorial/how_to_run_model/**/*"
@@ -459,6 +465,19 @@
       changes: *patterns-model_speaker_verification
     - <<: *if-dev-push
       changes: *patterns-example_speaker_verification
+    - <<: *if-dev-push
+      changes: *patterns-gitlab-ci
+
+.rules:build:example_ltdetrv2:
+  rules:
+    - <<: *if-protected
+    - <<: *if-label-build
+    - <<: *if-dev-push
+      changes: *patterns-esp-dl
+    - <<: *if-dev-push
+      changes: *patterns-model_ltdetrv2
+    - <<: *if-dev-push
+      changes: *patterns-example_ltdetrv2
     - <<: *if-dev-push
       changes: *patterns-gitlab-ci
 

@@ -2,6 +2,7 @@
 
 | Model Name | Description | Latest Version | Supported Chips | Examples |
 | :--- | :--- | :--- | :--- | :--- |
+| [**LTDETRv2**](./ltdetrv2/) | LTDETRv2-S object detection (COCO 80 classes; model-private decoder ops) | [![Registry](https://components.espressif.com/components/espressif/ltdetrv2/badge.svg)](https://components.espressif.com/components/espressif/ltdetrv2)  | ESP32-P4 | [Link](../examples/ltdetrv2/) |
 | [**YOLO26**](./yolo26/) | Universal NMS-Free object detection (COCO 80 classes) | [![Registry](https://components.espressif.com/components/espressif/yolo26/badge.svg)](https://components.espressif.com/components/espressif/yolo26) | ESP32-S3, ESP32-S31, ESP32-P4 | [Link](../examples/yolo26_detect/) |
 | [**COCO Detect**](./coco_detect/) | YOLO11n object detection for 80 COCO categories | [![Registry](https://components.espressif.com/components/espressif/coco_detect/badge.svg)](https://components.espressif.com/components/espressif/coco_detect) | ESP32-S3, ESP32-S31, ESP32-P4 | [Link](../examples/yolo11_detect/) |
 | [**COCO Pose**](./coco_pose/) | YOLO11n-Pose estimation for human keypoints | [![Registry](https://components.espressif.com/components/espressif/coco_pose/badge.svg)](https://components.espressif.com/components/espressif/coco_pose) | ESP32-S3, ESP32-S31, ESP32-P4 | [Link](../examples/yolo11_pose/) |
