@@ -1,3 +1,5 @@
+# Avoid esp-flasher-stub < v0.8.1 C900 "Too much data" bug when compressed image size % 16384 == 1
+esptool>=4.13.0,!=5.0.*,!=5.1.*,!=5.2.*,!=5.3.*
 idf-build-apps
 pytest
 pytest-embedded-idf

@@ -16,6 +16,8 @@ ESP-DL offers APIs to load, debug, and run AI models. The framework is easy to u
 - **8bit LUT Activation**: All activation functions except for ReLU and PReLU are implemented using an 8-bit LUT (Look Up Table) method in ESP-DL to accelerate inference. You can use any activation function, and their computational complexity remains the same.
 
 ## News
+- [2026/12/2] Added support for the Attention operator and [LTDETRv2](https://docs.lightly.ai/train/stable/object_detection.html) ([model](./models/ltdetrv2/) and [example](./examples/ltdetrv2/)).
+- [2026/11/30] Added support for on-demand compile-time stripping of operators and kernels, which can significantly reduce compiled firmware size. See [how_to_strip_operators.rst](./docs/en/tutorials/how_to_strip_operators.rst).
 - [2026/10/15] Optimized a wide range of operators, including Conv, Gemm, MatMul, Resize, Reduce, LUT, Transpose, and Pooling. Models such as MobileNetV2 and YOLO11 achieve more than 3× speedup on ESP32-S3 and more than 1.9× speedup on ESP32-P4. Thanks to [Hosi121](https://github.com/Hosi121), [BoumedineBillal](https://github.com/BoumedineBillal), and other contributors.
 - [2026/9/1] Starting from ESP-DL v3.3.11, w8a16 mixed quantization is fully supported.
 - [2026/7/30] Added [PP-OCRv6](./models/pp_ocr_v6/) OCR model and [example](./examples/pp_ocr_v6/), recognizing Chinese, English and 46 Latin-script languages on-device on ESP32-P4.
