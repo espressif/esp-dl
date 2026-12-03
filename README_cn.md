@@ -22,6 +22,8 @@ ESP-DL 提供了加载、调试和运行 AI 模型的 API。该框架易于使�
 
 
 ## 更新 
+- [2026/12/2] 支持 Attention 算子和 [LTDETRv2](https://docs.lightly.ai/train/stable/object_detection.html)（提供 [模型](./models/ltdetrv2/) 及 [示例](./examples/ltdetrv2/)）。
+- [2026/11/30] 支持算子和 kernel 按需裁剪，可以显著减少编译后的固件体积。详见 [how_to_strip_operators.rst](./docs/zh_CN/tutorials/how_to_strip_operators.rst)。
 - [2026/10/15] 近期对 Conv、Gemm、MatMul、Resize、Reduce、LUT、Transpose、Pooling 等大量算子进行了优化。MobileNetV2、YOLO11 等模型在 ESP32-S3 上获得 3 倍以上加速，在 ESP32-P4 上获得 1.9 倍以上加速。感谢 [Hosi121](https://github.com/Hosi121)、[BoumedineBillal](https://github.com/BoumedineBillal) 等的贡献。
 - [2026/9/1] 从 ESP-DL v3.3.11 开始全面支持 w8a16 混合量化方法。
 - [2026/7/30] 新增 [PP-OCRv6](./models/pp_ocr_v6/) OCR 模型及 [示例](./examples/pp_ocr_v6/)，在 ESP32-P4 上端侧识别中文、英文及 46 种拉丁字母文字。
