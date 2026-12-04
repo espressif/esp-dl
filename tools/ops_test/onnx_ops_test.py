@@ -796,12 +796,13 @@ def RMSNORMALIZATION_TEST(config) -> ModelProto:
     valid_axis = axis if axis >= 0 else len(input_shape) + axis
     weight_shape = input_shape[valid_axis:]
 
-    # Create weight with random values around 1.0
-    np.random.seed(42)
+    # Create weight with random values around 1.0 using a local RNG so we
+    # never clobber the global NumPy RNG state seeded per case.
+    weight_rng = np.random.RandomState(42)
     weight_size = 1
     for d in weight_shape:
         weight_size *= d
-    weight_values = np.random.normal(1.0, 0.02, weight_size).astype(np.float32)
+    weight_values = weight_rng.normal(1.0, 0.02, weight_size).astype(np.float32)
 
     weight_init = helper.make_tensor(
         name="weight",

@@ -1,5 +1,7 @@
 [meta]
-    seed = 0
+    seed = 0                # Base salt for SHA-256 per-case seed derivation
+                            # (defaults to 42 if omitted). Op-level `seed` overrides
+                            # this salt; case-level `seed` is used directly (31-bit).
     batch_size = 1
     calib_steps = 2         # The minimum value for calib_steps is 8.
     model_version = 1
@@ -3159,11 +3161,11 @@
     package = "torch_ops_test"
         [[ops_test.Swish.cfg]]
         input_shape = [1, 32, 20, 20]
-        export_name_prefix = "Swish_ishap_1_96_20_20"
+        export_name_prefix = "Swish_ishap_1_32_20_20"
 
         [[ops_test.Swish.cfg]]
         input_shape = [1, 44, 32]
-        export_name_prefix = "Swish_ishap_1_96_20_20"
+        export_name_prefix = "Swish_ishap_1_44_32"
 
     [ops_test.ReduceL1]
     test_func = "REDUCEL1_TEST"
