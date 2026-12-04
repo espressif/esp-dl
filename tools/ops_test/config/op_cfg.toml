@@ -2006,8 +2006,9 @@
         # exponent and shorten the exp16 high table, but this case never reads
         # that exponent: Model::test only checks outputs within 5e-4, which
         # still passes if the high-index return is skipped. The cutoff is
-        # asserted by test_dl_api (Unity group [api]) at exponent -9. relu stays
-        # off so the negative tail, and therefore max - x, is kept.
+        # asserted by test_op_norm.cpp (Unity group [op][norm][softmax]) at
+        # exponent -9. relu stays off so the negative tail, and therefore
+        # max - x, is kept.
         input_shape = [2, 96]
         export_name_prefix = "softmax_ishape_2_96_dim_-1_wide_range"
         dim = -1

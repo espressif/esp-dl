@@ -1,6 +1,13 @@
 set(srcs app_main.cpp
          test_dl_model.cpp
-         test_dl_api.cpp)
+         test_dl_api.cpp
+         test_dl_tool.cpp
+         ops/test_op_attention.cpp
+         ops/test_op_conv.cpp
+         ops/test_op_inverse_sigmoid.cpp
+         ops/test_op_norm.cpp
+         ops/test_op_rotary_embedding.cpp
+         ops/test_op_topk.cpp)
 
 set(requires    unity
                 esp-dl
