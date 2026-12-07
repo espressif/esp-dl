@@ -1313,6 +1313,13 @@ void Model::profile(bool sort_module_by_latency)
     printf("\n");
 }
 
+void Model::zero_variable_arena()
+{
+    if (m_model_context) {
+        m_model_context->root_reset();
+    }
+}
+
 void Model::reset()
 {
     // Reset all modules, but not reload model or rebuild execution plan, which is useful for
