@@ -21,7 +21,9 @@ def circular_error(a, b):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--angles", default=",".join(str(angle) for angle in range(0, 360, 30)))
+    parser.add_argument(
+        "--angles", default=",".join(str(angle) for angle in range(0, 360, 30))
+    )
     parser.add_argument("--prefix", default="cmu_causal")
     parser.add_argument("--chunk-samples", type=int, default=1536)
     args = parser.parse_args()
@@ -30,9 +32,9 @@ def main():
         raise ValueError("chunk-samples must be at least 512")
 
     original, model = load_models()
-    mpe = original.MPE(
-        torch.from_numpy(microphone_positions("ideal")).unsqueeze(0)
-    )[0].unsqueeze(0)
+    mpe = original.MPE(torch.from_numpy(microphone_positions("ideal")).unsqueeze(0))[
+        0
+    ].unsqueeze(0)
     rows = []
     with torch.no_grad():
         for angle in (int(value) for value in args.angles.split(",")):
@@ -42,7 +44,7 @@ def main():
                 raise ValueError(wav)
             if len(audio) < 4 * FS:
                 audio = np.pad(audio, ((0, 4 * FS - len(audio)), (0, 0)))
-            samples = torch.from_numpy(audio[:4 * FS, :4].T.copy()).unsqueeze(0)
+            samples = torch.from_numpy(audio[: 4 * FS, :4].T.copy()).unsqueeze(0)
             reference = model(samples, mpe)[0].argmax(dim=0).numpy()
             stream = pd.read_csv(
                 EXAMPLE / "output" / f"{args.prefix}_angle{angle:03d}_doa.csv"
@@ -50,17 +52,21 @@ def main():
             for row in stream.itertuples():
                 frame = int(row.chunk) * frames_per_chunk + frames_per_chunk - 1
                 reference_bin = int(reference[frame])
-                rows.append({
-                    "angle": angle,
-                    "chunk": int(row.chunk),
-                    "frame": frame,
-                    "stream_bin": int(row.model_bin),
-                    "reference_bin": reference_bin,
-                    "stream_doa_deg": float(row.doa_deg),
-                    "reference_error_deg": float(circular_error(reference_bin, row.model_bin)),
-                    "label_error_deg": float(circular_error(row.model_bin, angle)),
-                    "latency_us": int(row.latency_us),
-                })
+                rows.append(
+                    {
+                        "angle": angle,
+                        "chunk": int(row.chunk),
+                        "frame": frame,
+                        "stream_bin": int(row.model_bin),
+                        "reference_bin": reference_bin,
+                        "stream_doa_deg": float(row.doa_deg),
+                        "reference_error_deg": float(
+                            circular_error(reference_bin, row.model_bin)
+                        ),
+                        "label_error_deg": float(circular_error(row.model_bin, angle)),
+                        "latency_us": int(row.latency_us),
+                    }
+                )
 
     output = EXAMPLE / "output"
     result = pd.DataFrame(rows)
@@ -70,12 +76,22 @@ def main():
         "frames_per_chunk": frames_per_chunk,
         "chunks": len(result),
         "stream_vs_reference_mae_deg": float(result.reference_error_deg.mean()),
-        "stream_vs_reference_exact_percent": float(100 * (result.reference_error_deg == 0).mean()),
-        "stream_vs_reference_within_1deg_percent": float(100 * (result.reference_error_deg <= 1).mean()),
-        "stream_vs_reference_within_5deg_percent": float(100 * (result.reference_error_deg <= 5).mean()),
+        "stream_vs_reference_exact_percent": float(
+            100 * (result.reference_error_deg == 0).mean()
+        ),
+        "stream_vs_reference_within_1deg_percent": float(
+            100 * (result.reference_error_deg <= 1).mean()
+        ),
+        "stream_vs_reference_within_5deg_percent": float(
+            100 * (result.reference_error_deg <= 5).mean()
+        ),
         "stream_vs_label_mae_deg": float(result.label_error_deg.mean()),
-        "stream_vs_label_within_10deg_percent": float(100 * (result.label_error_deg <= 10).mean()),
-        "stream_vs_label_within_20deg_percent": float(100 * (result.label_error_deg <= 20).mean()),
+        "stream_vs_label_within_10deg_percent": float(
+            100 * (result.label_error_deg <= 10).mean()
+        ),
+        "stream_vs_label_within_20deg_percent": float(
+            100 * (result.label_error_deg <= 20).mean()
+        ),
     }
     (output / f"{args.prefix}_reference_comparison.json").write_text(
         json.dumps(summary, indent=2)

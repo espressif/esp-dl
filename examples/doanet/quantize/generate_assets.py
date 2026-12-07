@@ -15,9 +15,9 @@ WAV = pathlib.Path(
 
 def main():
     original, _ = load_models()
-    mpe = original.MPE(
-        torch.from_numpy(microphone_positions("ideal")).unsqueeze(0)
-    )[0].numpy()
+    mpe = original.MPE(torch.from_numpy(microphone_positions("ideal")).unsqueeze(0))[
+        0
+    ].numpy()
     values = ", ".join(f"{float(x):.9e}f" for x in mpe.reshape(-1))
     header = (
         "#pragma once\n\n"
@@ -32,7 +32,7 @@ def main():
     audio, sr = sf.read(WAV, dtype="int16", always_2d=True)
     if sr != FS or audio.shape[1] < 4:
         raise ValueError("Expected four-channel 16 kHz PCM")
-    clip = audio[:4 * FS, :4]
+    clip = audio[: 4 * FS, :4]
     asset_dir = EXAMPLE / "main" / "assets"
     asset_dir.mkdir(exist_ok=True)
     output = asset_dir / "doanet_test_4ch_s16le"

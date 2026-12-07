@@ -30,8 +30,12 @@ def inspect(path):
     result = {
         "file_bytes": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
-        "inputs": [printable_value_info(graph.Input(i)) for i in range(graph.InputLength())],
-        "outputs": [printable_value_info(graph.Output(i)) for i in range(graph.OutputLength())],
+        "inputs": [
+            printable_value_info(graph.Input(i)) for i in range(graph.InputLength())
+        ],
+        "outputs": [
+            printable_value_info(graph.Output(i)) for i in range(graph.OutputLength())
+        ],
         "streaming_caches": [],
     }
     expected = (("INT16", "1x4x514x9"), ("INT16", "1x4x128"), ("INT16", "1x360x9"))
@@ -40,17 +44,24 @@ def inspect(path):
         raise ValueError(f"Expected two inputs and one output, got {actual}")
     for values, contract in zip(actual, expected):
         if not all(item in values for item in contract):
-            raise ValueError(f"Model contract mismatch: expected {contract}, got {values}")
+            raise ValueError(
+                f"Model contract mismatch: expected {contract}, got {values}"
+            )
     for index in range(graph.NodeLength()):
         node = graph.Node(index)
         if node.OpType() != b"StreamingCache":
             continue
-        attributes = [printable_attribute(node.Attribute(i)) for i in range(node.AttributeLength())]
+        attributes = [
+            printable_attribute(node.Attribute(i))
+            for i in range(node.AttributeLength())
+        ]
         if not any(value.startswith("frame_axis = 2") for value in attributes):
             raise ValueError(f"Unexpected StreamingCache axis: {attributes}")
         if not any(value == "quant_type = 'S16'" for value in attributes):
             raise ValueError(f"Unexpected StreamingCache precision: {attributes}")
-        result["streaming_caches"].append({"name": node.Name().decode(), "attributes": attributes})
+        result["streaming_caches"].append(
+            {"name": node.Name().decode(), "attributes": attributes}
+        )
     windows = [
         int(attribute.split("=")[1])
         for cache in result["streaming_caches"]
@@ -58,20 +69,32 @@ def inspect(path):
         if attribute.startswith("window_size = ")
     ]
     if windows != EXPECTED_CACHE_WINDOWS:
-        raise ValueError(f"Expected {EXPECTED_CACHE_WINDOWS} cache windows, got {windows}")
+        raise ValueError(
+            f"Expected {EXPECTED_CACHE_WINDOWS} cache windows, got {windows}"
+        )
     return result
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Validate the production DOAnet EDL2 model contract")
-    parser.add_argument("--model-root", type=pathlib.Path,
-                        default=pathlib.Path(__file__).resolve().parents[1] / "main" / "models")
+    parser = argparse.ArgumentParser(
+        description="Validate the production DOAnet EDL2 model contract"
+    )
+    parser.add_argument(
+        "--model-root",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parents[1] / "main" / "models",
+    )
     parser.add_argument("--targets", default="esp32p4,esp32s31,esp32s3")
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
-    report = {target: inspect(args.model_root / target / MODEL_NAME) for target in args.targets.split(",")}
+    report = {
+        target: inspect(args.model_root / target / MODEL_NAME)
+        for target in args.targets.split(",")
+    }
     if len(set(item["sha256"] for item in report.values())) != len(report):
-        raise ValueError("Target models must be independently exported, not identical binary copies")
+        raise ValueError(
+            "Target models must be independently exported, not identical binary copies"
+        )
     text = json.dumps(report, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

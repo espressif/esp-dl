@@ -7,7 +7,11 @@ import pandas as pd
 import torch
 import esp_ppq.lib as PFL
 from esp_ppq import QuantizationSettingFactory
-from esp_ppq.api import espdl_quantize_torch, generate_test_value, insert_streaming_cache_on_var
+from esp_ppq.api import (
+    espdl_quantize_torch,
+    generate_test_value,
+    insert_streaming_cache_on_var,
+)
 from esp_ppq.core import (
     DataType,
     TargetPlatform,
@@ -63,7 +67,9 @@ def sanitize_streaming_shapes(graph, chunk_samples, stft_hop=128, feature_pool=1
         raise ValueError("chunk_samples and hop produce no STFT frames")
     attention_frames = stream_frames * 16
     for variable in graph.variables.values():
-        original_shape = list(variable.shape) if isinstance(variable.shape, list) else variable.shape
+        original_shape = (
+            list(variable.shape) if isinstance(variable.shape, list) else variable.shape
+        )
         value = convert_any_to_numpy(variable.value)
         if value is not None and list(value.shape) == original_shape:
             for axis, size in enumerate(original_shape):
@@ -77,9 +83,15 @@ def sanitize_streaming_shapes(graph, chunk_samples, stft_hop=128, feature_pool=1
                 variable.value = convert_any_to_torch_tensor(value.copy())
         if isinstance(variable.shape, list):
             variable.shape = [
-                chunk_samples if size == 64000 else
-                stream_frames if size == 497 else
-                attention_frames if size == 7952 else size
+                (
+                    chunk_samples
+                    if size == 64000
+                    else (
+                        stream_frames
+                        if size == 497
+                        else attention_frames if size == 7952 else size
+                    )
+                )
                 for size in variable.shape
             ]
         if variable.dtype == DataType.INT64:
@@ -99,15 +111,15 @@ def causal_streaming_table(graph):
     ]
     for op_name, window in zip(conv_names, (3, 3, 5, 9, 17)):
         op = graph.operations[op_name]
-        table.append(insert_streaming_cache_on_var(
-            op.inputs[0].name, window, op_name, 2
-        ))
+        table.append(
+            insert_streaming_cache_on_var(op.inputs[0].name, window, op_name, 2)
+        )
     for block, window in enumerate((3, 5, 9)):
         op_name = f"/SSMBs/ResidualConvBlocks.{block}/Unsqueeze_1"
         op = graph.operations[op_name]
-        table.append(insert_streaming_cache_on_var(
-            op.inputs[0].name, window, op_name, 2
-        ))
+        table.append(
+            insert_streaming_cache_on_var(op.inputs[0].name, window, op_name, 2)
+        )
     return table
 
 
@@ -119,7 +131,7 @@ def fuse_channel_aggregations(graph):
         last = graph.operations[f"{prefix}/{concat_name}"]
         ordered_names = [op.name for op in graph.topological_sort()]
         op_names = ordered_names[
-            ordered_names.index(first.name):ordered_names.index(last.name) + 1
+            ordered_names.index(first.name) : ordered_names.index(last.name) + 1
         ]
         input_var = first.inputs[0]
         output_var = last.outputs[0]
@@ -133,12 +145,16 @@ def fuse_channel_aggregations(graph):
         )
         for name in op_names:
             graph.remove_operation(graph.operations[name])
-        input_var.dest_ops[:] = [op for op in input_var.dest_ops if op.name != created.name]
+        input_var.dest_ops[:] = [
+            op for op in input_var.dest_ops if op.name != created.name
+        ]
         input_var.dest_ops.append(created)
         output_var.source_op = created
 
 
-def prepare_causal_streaming_graph(graph, chunk_samples, fuse_aggregation=False, stft_hop=128, feature_pool=1):
+def prepare_causal_streaming_graph(
+    graph, chunk_samples, fuse_aggregation=False, stft_hop=128, feature_pool=1
+):
     from esp_ppq.parser.espdl.espdl_streaming import StreamingTable
 
     sanitize_streaming_shapes(graph, chunk_samples, stft_hop, feature_pool)
@@ -146,13 +162,16 @@ def prepare_causal_streaming_graph(graph, chunk_samples, fuse_aggregation=False,
         fuse_channel_aggregations(graph)
     stream_frames = model_frame_count(chunk_samples, stft_hop, feature_pool)
     import os
+
     if os.environ.get("DOANET_DUMP_GRAPH") == "1":
         lines = [
             f"{op.name} {op.type} inputs={[(v.name, v.shape) for v in op.inputs]} "
             f"outputs={[(v.name, v.shape) for v in op.outputs]} attrs={op.attributes}"
             for op in graph.topological_sort()
         ]
-        (EXAMPLE / "quantize" / "output" / "stream_prepare_graph.txt").write_text("\n".join(lines))
+        (EXAMPLE / "quantize" / "output" / "stream_prepare_graph.txt").write_text(
+            "\n".join(lines)
+        )
     for op in graph.operations.values():
         if op.type == "Conv" and op.name.startswith("/CIFE/"):
             op.attributes["pads"] = [0, 0, 0, 0]
@@ -164,7 +183,9 @@ def prepare_causal_streaming_graph(graph, chunk_samples, fuse_aggregation=False,
         unsqueeze.outputs[0].shape = [1, 256, 1, cached_frames]
         transpose = unsqueeze.outputs[0].dest_ops[0]
         perm = transpose.attributes["perm"]
-        transpose.outputs[0].shape = [unsqueeze.outputs[0].shape[index] for index in perm]
+        transpose.outputs[0].shape = [
+            unsqueeze.outputs[0].shape[index] for index in perm
+        ]
     StreamingTable().append(causal_streaming_table(graph))
     return graph
 
@@ -186,22 +207,26 @@ def evaluate(model, graph, dataset):
             quant_err = np.abs(circ_diff((quant_az[keep] - GI_OFFSET) % 360.0, gt))
             agreement = np.abs(circ_diff(quant_az[keep], ref_az[keep]))
             noise = float(np.sum((reference - quantized) ** 2))
-            signal = float(np.sum(reference ** 2))
-            rows.append({
-                "file": dataset.records[index]["name"],
-                "snr_db": dataset.records[index]["snr_db"],
-                "noise_type": dataset.records[index]["noise_type"],
-                "frames": int(keep.sum()),
-                "spectrum_snr_db": float(10 * np.log10((signal + 1e-12) / (noise + 1e-12))),
-                "reference_mae": float(ref_err.mean()),
-                "int16_mae": float(quant_err.mean()),
-                "reference_w10": float(100 * (ref_err <= 10).mean()),
-                "int16_w10": float(100 * (quant_err <= 10).mean()),
-                "reference_w20": float(100 * (ref_err <= 20).mean()),
-                "int16_w20": float(100 * (quant_err <= 20).mean()),
-                "argmax_agreement": float(100 * (agreement == 0).mean()),
-                "argmax_within_1deg": float(100 * (agreement <= 1).mean()),
-            })
+            signal = float(np.sum(reference**2))
+            rows.append(
+                {
+                    "file": dataset.records[index]["name"],
+                    "snr_db": dataset.records[index]["snr_db"],
+                    "noise_type": dataset.records[index]["noise_type"],
+                    "frames": int(keep.sum()),
+                    "spectrum_snr_db": float(
+                        10 * np.log10((signal + 1e-12) / (noise + 1e-12))
+                    ),
+                    "reference_mae": float(ref_err.mean()),
+                    "int16_mae": float(quant_err.mean()),
+                    "reference_w10": float(100 * (ref_err <= 10).mean()),
+                    "int16_w10": float(100 * (quant_err <= 10).mean()),
+                    "reference_w20": float(100 * (ref_err <= 20).mean()),
+                    "int16_w20": float(100 * (quant_err <= 20).mean()),
+                    "argmax_agreement": float(100 * (agreement == 0).mean()),
+                    "argmax_within_1deg": float(100 * (agreement <= 1).mean()),
+                }
+            )
     return rows
 
 
@@ -221,8 +246,12 @@ def summarize(rows):
             "int16_w10": float(np.average(group.int16_w10, weights=weights)),
             "reference_w20": float(np.average(group.reference_w20, weights=weights)),
             "int16_w20": float(np.average(group.int16_w20, weights=weights)),
-            "argmax_agreement": float(np.average(group.argmax_agreement, weights=weights)),
-            "argmax_within_1deg": float(np.average(group.argmax_within_1deg, weights=weights)),
+            "argmax_agreement": float(
+                np.average(group.argmax_agreement, weights=weights)
+            ),
+            "argmax_within_1deg": float(
+                np.average(group.argmax_within_1deg, weights=weights)
+            ),
         }
     return result
 
@@ -239,20 +268,27 @@ def evaluate_cmu_chunks(model, graph, mpe, chunk_samples):
         for angle in range(0, 360, 30):
             audio, sample_rate = sf.read(
                 source / f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav",
-                dtype="float32", always_2d=True
+                dtype="float32",
+                always_2d=True,
             )
             if sample_rate != 16000:
                 raise ValueError("CMU audio must be 16 kHz")
-            for chunk, start in enumerate(range(0, len(audio) - chunk_samples + 1, chunk_samples)):
-                samples = torch.from_numpy(audio[start:start + chunk_samples, :4].T.copy()).unsqueeze(0)
+            for chunk, start in enumerate(
+                range(0, len(audio) - chunk_samples + 1, chunk_samples)
+            ):
+                samples = torch.from_numpy(
+                    audio[start : start + chunk_samples, :4].T.copy()
+                ).unsqueeze(0)
                 reference = model(samples, mpe).numpy()
                 quantized = executor.forward([samples, mpe])[0].numpy()
-                rows.append({
-                    "angle": angle,
-                    "chunk": chunk,
-                    "reference_bin": int(reference.argmax(axis=1)[0, -1]),
-                    "int16_bin": int(quantized.argmax(axis=1)[0, -1]),
-                })
+                rows.append(
+                    {
+                        "angle": angle,
+                        "chunk": chunk,
+                        "reference_bin": int(reference.argmax(axis=1)[0, -1]),
+                        "int16_bin": int(quantized.argmax(axis=1)[0, -1]),
+                    }
+                )
     output = EXAMPLE / "output" / f"cmu_pc_int16_mf{chunk_samples}.csv"
     pd.DataFrame(rows).to_csv(output, index=False)
     print(f"Wrote {output}")
@@ -260,7 +296,9 @@ def evaluate_cmu_chunks(model, graph, mpe, chunk_samples):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--target", choices=["esp32p4", "esp32s31", "esp32s3"], required=True)
+    parser.add_argument(
+        "--target", choices=["esp32p4", "esp32s31", "esp32s3"], required=True
+    )
     parser.add_argument("--variant", choices=["ideal", "measured"], default="ideal")
     parser.add_argument("--samples", type=int, default=64000)
     parser.add_argument("--chunk-samples", type=int, default=128)
@@ -270,7 +308,9 @@ def main():
     parser.add_argument("--streaming", action="store_true")
     parser.add_argument("--stateless", action="store_true")
     parser.add_argument("--evaluate", action="store_true")
-    parser.add_argument("--quant-type", choices=["w8a8", "w8a16", "w16a16", "none"], default="w16a16")
+    parser.add_argument(
+        "--quant-type", choices=["w8a8", "w8a16", "w16a16", "none"], default="w16a16"
+    )
     parser.add_argument("--fp32-gru", action="store_true")
     parser.add_argument("--fp32-sigmoid", action="store_true")
     parser.add_argument("--feature-input", action="store_true")
@@ -282,13 +322,18 @@ def main():
     if args.per_tensor:
         use_per_tensor_weights()
     import os
+
     if os.environ.get("DOANET_DISABLE_TRANSPOSE_FUSE") == "1":
         from esp_ppq.parser.espdl.layout_patterns import FuseTransposePattern
+
         FuseTransposePattern.export = lambda self, op, graph, **kwargs: op
     original, model = load_models()
     loader, eval_dataset, steps = make_loader(
-        original, args.variant, args.samples, args.calib_steps,
-        feature_input=args.feature_input
+        original,
+        args.variant,
+        args.samples,
+        args.calib_steps,
+        feature_input=args.feature_input,
     )
     if steps < 8:
         raise ValueError("At least eight calibration clips are required")
@@ -296,6 +341,7 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     first_audio, first_mpe = eval_dataset[0]
     import os
+
     stop_after = os.environ.get("DOANET_STOP_AFTER", "ssmb")
     input_shape = [[1, 4, args.samples], [1, 4, 128]]
     inputs = [first_audio.unsqueeze(0), first_mpe.unsqueeze(0)]
@@ -325,19 +371,22 @@ def main():
     bn_adds = ["/CIFE/init_BN/Add", "/CIFE/init_ConvBlock/norm/Add"]
     bn_adds += [
         f"/CIFE/ResidualConvBlocks.{block}/{norm}/Add"
-        for block in range(4) for norm in ("pw_norm", "dw_norm")
+        for block in range(4)
+        for norm in ("pw_norm", "dw_norm")
     ]
     bn_adds += [f"/CIFE/ResidualConvBlocks.{block}/Add" for block in range(4)]
     bn_adds += [
         f"/dualpath_block_list.{block}/{name}"
-        for block in range(4) for name in ("Add", "Add_1", "Add_2")
+        for block in range(4)
+        for name in ("Add", "Add_1", "Add_2")
     ]
     bn_adds += [f"/SSMBs/ResidualConvBlocks.{block}/Add" for block in range(3)]
     bn_adds += [f"/dualpath_block_list.{block}/mhsa/out_proj/Add" for block in range(4)]
     bn_adds += [f"/dualpath_block_list.{block}/linear/Add" for block in range(4)]
     bn_adds += [
         f"/dualpath_block_list.{block}/mhsa/{name}"
-        for block in range(4) for name in ("Add", "Add_1", "Add_2")
+        for block in range(4)
+        for name in ("Add", "Add_1", "Add_2")
     ]
     if not args.full_quant:
         dispatching.update({name: TargetPlatform.FP32 for name in bn_adds})
@@ -366,23 +415,44 @@ def main():
         ]
     sensitive += [
         f"/SSMBs/{name}"
-        for name in ("Softmax", "ReduceSum", "ReduceMean", "ReduceMean_1", "Mul_2", "Sub", "Mul_3", "Mul_4", "Div", "Sqrt", "Concat")
+        for name in (
+            "Softmax",
+            "ReduceSum",
+            "ReduceMean",
+            "ReduceMean_1",
+            "Mul_2",
+            "Sub",
+            "Mul_3",
+            "Mul_4",
+            "Div",
+            "Sqrt",
+            "Concat",
+        )
     ]
     if not args.full_quant:
         dispatching.update({name: TargetPlatform.FP32 for name in sensitive})
     else:
-        dispatching.update({
-            "/CIFE/ResidualConvBlocks.0/dw_norm/Mul_1": TargetPlatform.FP32,
-            "/CIFE/ResidualConvBlocks.3/dw_norm/Mul_1": TargetPlatform.FP32,
-        })
+        dispatching.update(
+            {
+                "/CIFE/ResidualConvBlocks.0/dw_norm/Mul_1": TargetPlatform.FP32,
+                "/CIFE/ResidualConvBlocks.3/dw_norm/Mul_1": TargetPlatform.FP32,
+            }
+        )
     if args.fp32_gru:
-        dispatching.update({
-            f"/dualpath_block_list.{block}/rnn/GRU{suffix}": TargetPlatform.FP32
-            for block in range(4) for suffix in ("", "_1")
-        })
+        dispatching.update(
+            {
+                f"/dualpath_block_list.{block}/rnn/GRU{suffix}": TargetPlatform.FP32
+                for block in range(4)
+                for suffix in ("", "_1")
+            }
+        )
     if args.fp32_sigmoid:
         dispatching["/SSMBs/Sigmoid"] = TargetPlatform.FP32
-    prefix = {"w8a8": "int8", "w8a16": "w8a16", "w16a16": "int16"}[args.quant_type] if args.quant_type != "none" else "fp32"
+    prefix = (
+        {"w8a8": "int8", "w8a16": "w8a16", "w16a16": "int16"}[args.quant_type]
+        if args.quant_type != "none"
+        else "fp32"
+    )
     if args.fuse_aggregation:
         prefix += "_aggfuse"
     if args.stft_hop != 128:
@@ -400,13 +470,12 @@ def main():
     if args.quant_type == "none":
         prefix = "fp32"
     import os
+
     stop_after = os.environ.get("DOANET_STOP_AFTER", "ssmb")
     if stop_after != "ssmb":
         prefix += f"_{stop_after}"
     offline_path = output_dir / f"doanet_{prefix}_offline.espdl"
-    graph = espdl_quantize_torch(
-        espdl_export_file=str(offline_path), **common
-    )
+    graph = espdl_quantize_torch(espdl_export_file=str(offline_path), **common)
     print(f"Wrote {offline_path}")
     if os.environ.get("DOANET_DUMP_GRAPH") == "1":
         lines = []
@@ -415,7 +484,9 @@ def main():
                 f"{op.name} {op.type} inputs={[(v.name, v.shape) for v in op.inputs]} "
                 f"outputs={[(v.name, v.shape) for v in op.outputs]} attrs={op.attributes}"
             )
-        (EXAMPLE / "quantize" / "output" / "exported_graph.txt").write_text("\n".join(lines))
+        (EXAMPLE / "quantize" / "output" / "exported_graph.txt").write_text(
+            "\n".join(lines)
+        )
 
     if args.streaming:
         suffix = "" if args.chunk_samples == 512 else f"_mf{args.chunk_samples}"
@@ -429,7 +500,12 @@ def main():
         if args.feature_input:
             streaming_input = {
                 "onnx::Reshape_0": [
-                    1, 4, 514, model_frame_count(args.chunk_samples, args.stft_hop, args.feature_pool)
+                    1,
+                    4,
+                    514,
+                    model_frame_count(
+                        args.chunk_samples, args.stft_hop, args.feature_pool
+                    ),
                 ]
             }
         stream_graph = espdl_quantize_torch(
@@ -437,7 +513,11 @@ def main():
             auto_streaming=True,
             streaming_input_shape=streaming_input,
             streaming_custom_passes=lambda graph: prepare_causal_streaming_graph(
-                graph, args.chunk_samples, args.fuse_aggregation, args.stft_hop, args.feature_pool
+                graph,
+                args.chunk_samples,
+                args.fuse_aggregation,
+                args.stft_hop,
+                args.feature_pool,
             ),
             **streaming_common,
         )
@@ -448,7 +528,9 @@ def main():
                     f"{op.name} {op.type} inputs={[(v.name, v.shape) for v in op.inputs]} "
                     f"outputs={[(v.name, v.shape) for v in op.outputs]} attrs={op.attributes}"
                 )
-            (EXAMPLE / "quantize" / "output" / "exported_stream_graph.txt").write_text("\n".join(lines))
+            (EXAMPLE / "quantize" / "output" / "exported_stream_graph.txt").write_text(
+                "\n".join(lines)
+            )
         print(f"Wrote {stream_path}")
 
     if args.stateless:
@@ -463,13 +545,20 @@ def main():
         stateless_graph = espdl_quantize_torch(
             espdl_export_file=str(stateless_path), **stateless_common
         )
-        sanitize_streaming_shapes(stateless_graph, args.chunk_samples, args.stft_hop, args.feature_pool)
+        sanitize_streaming_shapes(
+            stateless_graph, args.chunk_samples, args.stft_hop, args.feature_pool
+        )
         executor = TorchExecutor(graph=stateless_graph, device="cpu")
         executor.tracing_operation_meta(
-            inputs=[first_audio[:, :args.chunk_samples].unsqueeze(0), first_mpe.unsqueeze(0)]
+            inputs=[
+                first_audio[:, : args.chunk_samples].unsqueeze(0),
+                first_mpe.unsqueeze(0),
+            ]
         )
         if os.environ.get("DOANET_EVAL_CMU") == "1":
-            evaluate_cmu_chunks(model, stateless_graph, first_mpe.unsqueeze(0), args.chunk_samples)
+            evaluate_cmu_chunks(
+                model, stateless_graph, first_mpe.unsqueeze(0), args.chunk_samples
+            )
         values_for_test = None
         if os.environ.get("DOANET_STATELESS_TEST") == "1":
             output_names = [
@@ -478,7 +567,10 @@ def main():
                 "/CIFE/init_BN/Mul_output_0",
                 "/CIFE/init_BN/Add_output_0",
                 "/CIFE/init_ConvBlock/Conv_output_0",
-                *(f"/CIFE/ResidualConvBlocks.{block}/Add_output_0" for block in range(4)),
+                *(
+                    f"/CIFE/ResidualConvBlocks.{block}/Add_output_0"
+                    for block in range(4)
+                ),
                 "/dualpath_block_list.0/Add_output_0",
                 "/dualpath_block_list.0/Add_1_output_0",
                 "/dualpath_block_list.0/mhsa/out_proj/Add_output_0",
@@ -487,25 +579,39 @@ def main():
                 "/dualpath_block_list.0/linear/Add_output_0",
                 *(f"/dualpath_block_list.{block}/Add_2_output_0" for block in range(4)),
                 "/SSMBs/Concat_output_0",
-                *(f"/SSMBs/ResidualConvBlocks.{block}/Add_output_0" for block in range(3)),
+                *(
+                    f"/SSMBs/ResidualConvBlocks.{block}/Add_output_0"
+                    for block in range(3)
+                ),
                 *stateless_graph.outputs.keys(),
             ]
             if os.environ.get("DOANET_TEST_FINAL_ONLY") == "1":
                 output_names = list(stateless_graph.outputs.keys())
-            test_inputs = [first_audio[:, :args.chunk_samples].unsqueeze(0), first_mpe.unsqueeze(0)]
+            test_inputs = [
+                first_audio[:, : args.chunk_samples].unsqueeze(0),
+                first_mpe.unsqueeze(0),
+            ]
             if "DOANET_TEST_CMU_ANGLE" in os.environ:
                 import soundfile as sf
+
                 angle = int(os.environ["DOANET_TEST_CMU_ANGLE"])
                 cmu_path = pathlib.Path(
                     "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/data_4mic_r5cm_quite/"
                     f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav"
                 )
-                cmu_audio, sample_rate = sf.read(cmu_path, dtype="float32", always_2d=True)
+                cmu_audio, sample_rate = sf.read(
+                    cmu_path, dtype="float32", always_2d=True
+                )
                 if sample_rate != 16000:
                     raise ValueError("CMU audio must be 16 kHz")
-                test_inputs[0] = torch.from_numpy(cmu_audio[:args.chunk_samples, :4].T.copy()).unsqueeze(0)
+                test_inputs[0] = torch.from_numpy(
+                    cmu_audio[: args.chunk_samples, :4].T.copy()
+                ).unsqueeze(0)
             values_for_test = generate_test_value(
-                stateless_graph, "cpu", test_inputs, output_names,
+                stateless_graph,
+                "cpu",
+                test_inputs,
+                output_names,
             )
         if args.target == "esp32s3":
             export_platform = {
@@ -522,7 +628,9 @@ def main():
                 "none": TargetPlatform.FP32,
             }[args.quant_type]
         PFL.Exporter(platform=export_platform).export(
-            file_path=str(stateless_path), graph=stateless_graph, export_config=False,
+            file_path=str(stateless_path),
+            graph=stateless_graph,
+            export_config=False,
             values_for_test=values_for_test,
             metadata_props={"test_max_error": "0.05"} if values_for_test else None,
         )
@@ -544,7 +652,9 @@ def main():
         }
         report_path = output_dir / f"doanet_{prefix}_accuracy.json"
         report_path.write_text(json.dumps(report, indent=2))
-        pd.DataFrame(rows).to_csv(output_dir / f"doanet_{prefix}_accuracy.csv", index=False)
+        pd.DataFrame(rows).to_csv(
+            output_dir / f"doanet_{prefix}_accuracy.csv", index=False
+        )
         print(json.dumps(report["summary"], indent=2))
         print(f"Wrote {report_path}")
 

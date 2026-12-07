@@ -8,9 +8,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from gi_doaenet_export import FS, microphone_positions
 
-DATASET = pathlib.Path(
-    "/home/shenxiaozheng/dataset/doa_dataset_rms12_20261109_194724"
-)
+DATASET = pathlib.Path("/home/shenxiaozheng/dataset/doa_dataset_rms12_20261109_194724")
 
 
 class DoaClipDataset(Dataset):
@@ -32,7 +30,7 @@ class DoaClipDataset(Dataset):
         rng = np.random.default_rng(self.seed + index)
         max_start = len(audio) - self.samples
         start = int(rng.integers(0, max_start + 1)) if max_start > 0 else 0
-        clip = audio[start:start + self.samples, :4].T.copy()
+        clip = audio[start : start + self.samples, :4].T.copy()
         if len(clip[0]) < self.samples:
             clip = np.pad(clip, ((0, 0), (0, self.samples - clip.shape[1])))
         return torch.from_numpy(clip), torch.from_numpy(self.mpe)
@@ -50,7 +48,7 @@ def select_records(per_group=2):
     evaluation = []
     for group in groups:
         calibration.extend(group.iloc[:per_group].to_dict("records"))
-        evaluation.extend(group.iloc[per_group:2 * per_group].to_dict("records"))
+        evaluation.extend(group.iloc[per_group : 2 * per_group].to_dict("records"))
     return calibration, evaluation
 
 
@@ -73,12 +71,13 @@ class FeatureDataset(Dataset):
         return torch.cat([real, imag], dim=1), mpe
 
 
-def make_loader(original, variant, samples, calib_steps, seed=20261117,
-                feature_input=False):
+def make_loader(
+    original, variant, samples, calib_steps, seed=20261117, feature_input=False
+):
     calibration, evaluation = select_records()
-    mpe = original.MPE(
-        torch.from_numpy(microphone_positions(variant)).unsqueeze(0)
-    )[0].numpy()
+    mpe = original.MPE(torch.from_numpy(microphone_positions(variant)).unsqueeze(0))[
+        0
+    ].numpy()
     dataset = DoaClipDataset(calibration, mpe, samples, seed)
     eval_dataset = DoaClipDataset(evaluation, mpe, samples, seed + 1000)
     if feature_input:

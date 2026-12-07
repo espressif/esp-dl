@@ -111,18 +111,22 @@ def build_and_capture(wav, angle, args):
     text = log_path.read_bytes().replace(b"\x00", b"").decode(errors="replace")
     rows = []
     for match in CHUNK_PATTERN.finditer(text):
-        rows.append({
-            "chunk": int(match[1]),
-            "time_s": float(match[2]),
-            "model_bin": int(match[3]),
-            "doa_deg": float(match[4]),
-            "peak": float(match[5]),
-            "latency_us": int(match[6]),
-            "time_major_bin": int(match[7]) if match[7] is not None else None,
-            "frontend_latency_us": int(match[8]) if match[8] is not None else None,
-        })
+        rows.append(
+            {
+                "chunk": int(match[1]),
+                "time_s": float(match[2]),
+                "model_bin": int(match[3]),
+                "doa_deg": float(match[4]),
+                "peak": float(match[5]),
+                "latency_us": int(match[6]),
+                "time_major_bin": int(match[7]) if match[7] is not None else None,
+                "frontend_latency_us": int(match[8]) if match[8] is not None else None,
+            }
+        )
     if len(rows) != metadata["full_chunks"]:
-        raise RuntimeError(f"{wav.name}: expected {metadata['full_chunks']} chunks, got {len(rows)}")
+        raise RuntimeError(
+            f"{wav.name}: expected {metadata['full_chunks']} chunks, got {len(rows)}"
+        )
     return rows, metadata, text
 
 
@@ -140,14 +144,18 @@ def circular_mean(values):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--angles", default=",".join(str(angle) for angle in range(0, 360, 30)))
+    parser.add_argument(
+        "--angles", default=",".join(str(angle) for angle in range(0, 360, 30))
+    )
     parser.add_argument("--output-prefix", default="cmu_mixed")
     parser.add_argument("--chunk-samples", type=int, default=1536)
     parser.add_argument("--infer-interval", type=int, default=None)
     parser.add_argument("--stft-hop", type=int, default=128)
     parser.add_argument("--feature-pool", type=int, default=1)
     parser.add_argument("--compute-samples", type=int, default=1536)
-    parser.add_argument("--stream-model-name", default="doanet_int16_no_stft_streaming_mf1536.espdl")
+    parser.add_argument(
+        "--stream-model-name", default="doanet_int16_no_stft_streaming_mf1536.espdl"
+    )
     parser.add_argument("--output-time-major", type=int, choices=[0, 1], default=0)
     parser.add_argument("--doa-offset-deg", type=float, default=0.0)
     parser.add_argument("--rebuild-per-chunk", type=int, choices=[0, 1], default=0)
@@ -155,7 +163,9 @@ def main():
     parser.add_argument("--debug-input", type=int, choices=[0, 1], default=0)
     parser.add_argument("--feature-input", type=int, choices=[0, 1], default=1)
     parser.add_argument("--profile", type=int, choices=[0, 1], default=0)
-    parser.add_argument("--target", choices=["esp32p4", "esp32s31", "esp32s3"], default="esp32p4")
+    parser.add_argument(
+        "--target", choices=["esp32p4", "esp32s31", "esp32s3"], default="esp32p4"
+    )
     parser.add_argument("--idf-export", default=IDF_EXPORT)
     parser.add_argument("--build-dir", default="build_p4")
     parser.add_argument("--port", default="/dev/ttyACM0")
@@ -185,21 +195,29 @@ def main():
         first = re.search(r"First output wall latency: (\d+) us", text)
         duty = re.search(r"Model duty=([0-9.]+)%", text)
         misses = re.search(r"deadline_miss=(\d+)", text)
-        summaries.append({
-            **metadata,
-            "first_output_wall_latency_us": int(first[1]),
-            "mean_latency_us": sum(latencies) / len(latencies),
-            "p95_latency_us": sorted(latencies)[int(len(latencies) * 0.95) - 1],
-            "p99_latency_us": sorted(latencies)[int(len(latencies) * 0.99) - 1],
-            "max_latency_us": max(latencies),
-            "model_duty_percent": float(duty[1]),
-            "deadline_misses": int(misses[1]),
-            "circular_mean_doa_deg": circular_mean([row["doa_deg"] for row in rows]),
-            "circular_mae_deg": sum(errors) / len(errors),
-            "within_10deg_percent": 100 * sum(error <= 10 for error in errors) / len(errors),
-            "within_20deg_percent": 100 * sum(error <= 20 for error in errors) / len(errors),
-            "csv": str(csv_path),
-        })
+        summaries.append(
+            {
+                **metadata,
+                "first_output_wall_latency_us": int(first[1]),
+                "mean_latency_us": sum(latencies) / len(latencies),
+                "p95_latency_us": sorted(latencies)[int(len(latencies) * 0.95) - 1],
+                "p99_latency_us": sorted(latencies)[int(len(latencies) * 0.99) - 1],
+                "max_latency_us": max(latencies),
+                "model_duty_percent": float(duty[1]),
+                "deadline_misses": int(misses[1]),
+                "circular_mean_doa_deg": circular_mean(
+                    [row["doa_deg"] for row in rows]
+                ),
+                "circular_mae_deg": sum(errors) / len(errors),
+                "within_10deg_percent": 100
+                * sum(error <= 10 for error in errors)
+                / len(errors),
+                "within_20deg_percent": 100
+                * sum(error <= 20 for error in errors)
+                / len(errors),
+                "csv": str(csv_path),
+            }
+        )
         print(
             f"angle={angle}: chunks={len(rows)}, duty={summaries[-1]['model_duty_percent']:.2f}%, "
             f"MAE={summaries[-1]['circular_mae_deg']:.2f} deg, "
@@ -215,7 +233,10 @@ def main():
         writer.writeheader()
         writer.writerows(summaries)
     total_chunks = sum(item["full_chunks"] for item in summaries)
-    weighted = lambda key: sum(item[key] * item["full_chunks"] for item in summaries) / total_chunks
+    weighted = (
+        lambda key: sum(item[key] * item["full_chunks"] for item in summaries)
+        / total_chunks
+    )
     aggregate = {
         "files": len(summaries),
         "chunks": total_chunks,
@@ -226,7 +247,9 @@ def main():
         "within_20deg_percent": weighted("within_20deg_percent"),
         "deadline_misses": sum(item["deadline_misses"] for item in summaries),
     }
-    (output / f"{args.output_prefix}_batch_aggregate.json").write_text(json.dumps(aggregate, indent=2))
+    (output / f"{args.output_prefix}_batch_aggregate.json").write_text(
+        json.dumps(aggregate, indent=2)
+    )
     print(json.dumps(aggregate, indent=2))
 
 

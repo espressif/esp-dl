@@ -31,7 +31,7 @@ int32_t rounded_divide(int32_t value, int32_t divisor)
 {
     return (value >= 0 ? value + divisor / 2 : value - divisor / 2) / divisor;
 }
-}
+} // namespace
 
 StftFeature::StftFeature()
 {
@@ -94,8 +94,7 @@ bool StftFeature::run(const int16_t *channel_planar, dl::TensorBase *output)
                 if (bin > 0 && bin < kFftBins - 1) {
                     imag = rescale(work_[bin * 2 + 1], output_shift);
                 }
-                const int imag_offset =
-                    channel * stride[1] + (kFftBins + bin) * stride[2] + output_frame * stride[3];
+                const int imag_offset = channel * stride[1] + (kFftBins + bin) * stride[2] + output_frame * stride[3];
                 accumulate(imag_offset, channel * 514 + kFftBins + bin, imag);
             }
         }

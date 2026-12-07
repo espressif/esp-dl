@@ -19,10 +19,12 @@ MIC_IDEAL = R_IDEAL * np.array(
 )
 R_MEASURED = 0.0495
 MIC_MEASURED = R_MEASURED * np.array(
-    [[1.0, 0.0, 0.0],
-     [np.cos(np.deg2rad(87.564)), np.sin(np.deg2rad(87.564)), 0.0],
-     [-1.0, 0.0, 0.0],
-     [np.cos(np.deg2rad(-92.436)), np.sin(np.deg2rad(-92.436)), 0.0]],
+    [
+        [1.0, 0.0, 0.0],
+        [np.cos(np.deg2rad(87.564)), np.sin(np.deg2rad(87.564)), 0.0],
+        [-1.0, 0.0, 0.0],
+        [np.cos(np.deg2rad(-92.436)), np.sin(np.deg2rad(-92.436)), 0.0],
+    ],
     dtype=np.float32,
 )
 
@@ -40,8 +42,9 @@ class ExportConvSTFT(nn.Module):
         if pad_size:
             inputs = nn.functional.pad(inputs, (0, pad_size))
         outputs = nn.functional.conv2d(
-            inputs.reshape(batch, 1, channels, -1), self.weight.unsqueeze(2),
-            stride=(1, self.stride)
+            inputs.reshape(batch, 1, channels, -1),
+            self.weight.unsqueeze(2),
+            stride=(1, self.stride),
         )
         frames = outputs.shape[-1]
         outputs = outputs.permute(0, 2, 1, 3).reshape(batch, channels, 2, -1, frames)
@@ -59,17 +62,23 @@ class ExportMultiheadAttention(nn.Module):
 
     def forward(self, query, key, value):
         sequence, batch, embed = query.shape
-        q = nn.functional.linear(query, self.in_proj_weight[:embed],
-                                 self.in_proj_bias[:embed])
-        k = nn.functional.linear(key, self.in_proj_weight[embed:2 * embed],
-                                 self.in_proj_bias[embed:2 * embed])
-        v = nn.functional.linear(value, self.in_proj_weight[2 * embed:],
-                                 self.in_proj_bias[2 * embed:])
+        q = nn.functional.linear(
+            query, self.in_proj_weight[:embed], self.in_proj_bias[:embed]
+        )
+        k = nn.functional.linear(
+            key,
+            self.in_proj_weight[embed : 2 * embed],
+            self.in_proj_bias[embed : 2 * embed],
+        )
+        v = nn.functional.linear(
+            value, self.in_proj_weight[2 * embed :], self.in_proj_bias[2 * embed :]
+        )
         q = q.reshape(sequence, batch * self.num_heads, self.head_dim).transpose(0, 1)
         k = k.reshape(sequence, batch * self.num_heads, self.head_dim).transpose(0, 1)
         v = v.reshape(sequence, batch * self.num_heads, self.head_dim).transpose(0, 1)
-        weights = torch.softmax(torch.bmm(q, k.transpose(1, 2)) * self.head_dim ** -0.5,
-                                dim=-1)
+        weights = torch.softmax(
+            torch.bmm(q, k.transpose(1, 2)) * self.head_dim**-0.5, dim=-1
+        )
         output = torch.bmm(weights, v).transpose(0, 1).reshape(sequence, batch, embed)
         return self.out_proj(output), None
 
@@ -79,8 +88,13 @@ def conv2d_1d(module, x):
     if batched_channels:
         x = x.unsqueeze(2)
     outputs = nn.functional.conv2d(
-        x, module.weight.unsqueeze(2), module.bias,
-        (1, module.stride[0]), (0, 0), (1, module.dilation[0]), module.groups
+        x,
+        module.weight.unsqueeze(2),
+        module.bias,
+        (1, module.stride[0]),
+        (0, 0),
+        (1, module.dilation[0]),
+        module.groups,
     )
     return outputs.squeeze(2) if batched_channels else outputs
 
@@ -260,6 +274,7 @@ def load_models(checkpoint=None):
     )
     original.eval()
     import copy
+
     deployment = GiDoaDeployment(copy.deepcopy(original))
     deployment.eval()
     return original, deployment

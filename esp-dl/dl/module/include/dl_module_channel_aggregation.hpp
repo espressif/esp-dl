@@ -60,7 +60,8 @@ public:
                 float exp_values[16];
                 float weighted_values[16];
                 for (int channel = 0; channel < channels; ++channel) {
-                    exp_values[channel] = m_exp.exp_float_lut(input_values[channel * channel_stride + offset] - maximum);
+                    exp_values[channel] =
+                        m_exp.exp_float_lut(input_values[channel * channel_stride + offset] - maximum);
                     exp_sum += exp_values[channel];
                 }
                 float weighted_sum = 0.0f;

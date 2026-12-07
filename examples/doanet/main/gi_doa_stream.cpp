@@ -49,8 +49,7 @@ DoaResult read_doa(dl::TensorBase *output, int64_t latency, int64_t frontend_lat
             peak_value = spectrum[index];
             peak_bin = bin;
         }
-        if (spectrum[frame_index * kSpectrumBins + bin] >
-            spectrum[frame_index * kSpectrumBins + time_major_bin]) {
+        if (spectrum[frame_index * kSpectrumBins + bin] > spectrum[frame_index * kSpectrumBins + time_major_bin]) {
 #if DOANET_OUTPUT_TIME_MAJOR
             time_peak_value = spectrum[frame_index * kSpectrumBins + bin];
 #endif
@@ -62,16 +61,23 @@ DoaResult read_doa(dl::TensorBase *output, int64_t latency, int64_t frontend_lat
     peak_value = time_peak_value;
 #endif
     const float azimuth = std::fmod(static_cast<float>(peak_bin) - kDoaOffsetDeg + 360.0f, 360.0f);
-    return {peak_bin, azimuth, dl::dequantize(peak_value, DL_SCALE(output->exponent)),
-            latency, time_major_bin, frontend_latency};
+    return {peak_bin,
+            azimuth,
+            dl::dequantize(peak_value, DL_SCALE(output->exponent)),
+            latency,
+            time_major_bin,
+            frontend_latency};
 }
-}
+} // namespace
 
 GiDoaStream::GiDoaStream(dl::Model *model) : model_(model)
 {
     for (auto &item : model_->get_inputs()) {
-        ESP_LOGI(kTag, "Input name=%s size=%d exponent=%d", item.first.c_str(),
-                 item.second->get_size(), item.second->get_exponent());
+        ESP_LOGI(kTag,
+                 "Input name=%s size=%d exponent=%d",
+                 item.first.c_str(),
+                 item.second->get_size(),
+                 item.second->get_exponent());
         if (item.second->get_size() == kMicCount * 128) {
             mpe_input_ = item.second;
         } else {
@@ -80,9 +86,13 @@ GiDoaStream::GiDoaStream(dl::Model *model) : model_(model)
         inputs_[item.first] = item.second;
     }
     output_ = model_->get_outputs().begin()->second;
-    ESP_LOGI(kTag, "Output size=%d exponent=%d expected_audio_size=%d shape=%s axis_offset=%s",
-             output_->get_size(), output_->get_exponent(), kMicCount * kModelSamples,
-             dl::vector_to_string(output_->get_shape()).c_str(), dl::vector_to_string(output_->axis_offset).c_str());
+    ESP_LOGI(kTag,
+             "Output size=%d exponent=%d expected_audio_size=%d shape=%s axis_offset=%s",
+             output_->get_size(),
+             output_->get_exponent(),
+             kMicCount * kModelSamples,
+             dl::vector_to_string(output_->get_shape()).c_str(),
+             dl::vector_to_string(output_->axis_offset).c_str());
 
     fill_mpe(mpe_input_);
     latencies_.reserve(1024);
@@ -155,8 +165,13 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
                 mismatches += error != 0;
                 max_error = std::max(max_error, error);
             }
-            ESP_LOGI(kTag, "Input %s exponent=%d/%d mismatches=%d max_error=%d", item.first.c_str(),
-                     item.second->get_exponent(), reference->get_exponent(), mismatches, max_error);
+            ESP_LOGI(kTag,
+                     "Input %s exponent=%d/%d mismatches=%d max_error=%d",
+                     item.first.c_str(),
+                     item.second->get_exponent(),
+                     reference->get_exponent(),
+                     mismatches,
+                     max_error);
             int printed = 0;
             for (int i = 0; i < item.second->get_size() && i < reference->get_size() && printed < 8; ++i) {
                 if (actual[i] != expected[i]) {
@@ -210,8 +225,12 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
                 mismatches += error != 0;
                 max_error = std::max(max_error, error);
             }
-            ESP_LOGI(kTag, "Output %s mismatches=%d max_error=%d first=%d", name.c_str(), mismatches,
-                     max_error, first_mismatch);
+            ESP_LOGI(kTag,
+                     "Output %s mismatches=%d max_error=%d first=%d",
+                     name.c_str(),
+                     mismatches,
+                     max_error,
+                     first_mismatch);
             if (first_mismatch >= 0) {
                 ESP_LOGI(kTag, "actual=%d expected=%d", actual[first_mismatch], expected[first_mismatch]);
             }
@@ -233,7 +252,8 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
     for (const auto &name : state_names) {
         dl::TensorBase *tensor = model_->get_intermediate(name);
         if (!tensor) {
-            ESP_LOGI(kTag, "State chunk=%u name=%s unavailable", static_cast<unsigned>(latencies_.size() - 1), name.c_str());
+            ESP_LOGI(
+                kTag, "State chunk=%u name=%s unavailable", static_cast<unsigned>(latencies_.size() - 1), name.c_str());
             continue;
         }
         const uint8_t *bytes = tensor->get_element_ptr<uint8_t>();
@@ -241,8 +261,12 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
         for (int index = 0; index < tensor->get_bytes(); ++index) {
             hash = (hash ^ bytes[index]) * 16777619;
         }
-        ESP_LOGI(kTag, "State chunk=%u name=%s dtype=%s hash=%08x",
-                 static_cast<unsigned>(latencies_.size() - 1), name.c_str(), tensor->get_dtype_string(), hash);
+        ESP_LOGI(kTag,
+                 "State chunk=%u name=%s dtype=%s hash=%08x",
+                 static_cast<unsigned>(latencies_.size() - 1),
+                 name.c_str(),
+                 tensor->get_dtype_string(),
+                 hash);
     }
 #endif
 
@@ -265,10 +289,12 @@ void GiDoaStream::print_profile() const
 #if !DOANET_QUIET
     model_->profile_module(true);
 #endif
-    ESP_LOGI(kTag, "Internal free heap: %u; minimum: %u",
+    ESP_LOGI(kTag,
+             "Internal free heap: %u; minimum: %u",
              heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    ESP_LOGI(kTag, "PSRAM free heap: %u; minimum: %u",
+    ESP_LOGI(kTag,
+             "PSRAM free heap: %u; minimum: %u",
              heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
              heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 }
@@ -299,10 +325,16 @@ void GiDoaStream::print_latency_report() const
     }
     const size_t count = sorted.size();
     ESP_LOGI(kTag,
-             "Chunks=%u mean=%lld us model_mean=%lld us frontend_mean=%lld us p95=%lld us p99=%lld us max=%lld us deadline_miss=%d",
-             static_cast<unsigned>(count), total / count, model_total / count, frontend_total / count,
-             sorted[(count - 1) * 95 / 100], sorted[(count - 1) * 99 / 100],
-             sorted.back(), deadline_misses);
+             "Chunks=%u mean=%lld us model_mean=%lld us frontend_mean=%lld us p95=%lld us p99=%lld us max=%lld us "
+             "deadline_miss=%d",
+             static_cast<unsigned>(count),
+             total / count,
+             model_total / count,
+             frontend_total / count,
+             sorted[(count - 1) * 95 / 100],
+             sorted[(count - 1) * 99 / 100],
+             sorted.back(),
+             deadline_misses);
 }
 
 int64_t GiDoaStream::total_latency_us() const

@@ -20,7 +20,7 @@ def main():
     audio, sr = sf.read(args.wav, dtype="float32", always_2d=True)
     if sr != FS or audio.shape[1] < 4 or len(audio) < args.samples:
         raise ValueError("Expected four-channel 16 kHz audio with enough samples")
-    audio = torch.from_numpy(audio[:args.samples, :4].T.copy()).unsqueeze(0)
+    audio = torch.from_numpy(audio[: args.samples, :4].T.copy()).unsqueeze(0)
     original, deployment = load_models()
     mpe = original.MPE(
         torch.from_numpy(microphone_positions(args.variant)).unsqueeze(0)

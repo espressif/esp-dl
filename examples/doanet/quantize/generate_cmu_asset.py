@@ -8,7 +8,12 @@ SOURCE = pathlib.Path(
     "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/"
     "data_4mic_r5cm_quite/cmu_arctic_us_aew_a0001_angle_000deg.wav"
 )
-OUTPUT = pathlib.Path(__file__).resolve().parents[1] / "main" / "assets" / "cmu_angle000_s16le"
+OUTPUT = (
+    pathlib.Path(__file__).resolve().parents[1]
+    / "main"
+    / "assets"
+    / "cmu_angle000_s16le"
+)
 
 
 def main():
