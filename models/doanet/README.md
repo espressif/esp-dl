@@ -40,4 +40,6 @@ if (model.is_ready()) {
 
 Applications that require only `esp-dl` do not compile or link this model-private operator. It is not part of the core operator registry. The production graph does not require the fused operator, but it is available for compatible DOAnet exports. The supported-target ESP-DL API test build includes `test/test_channel_aggregation.cpp`; other targets do not depend on this component.
 
+`DOANET_EMBED_MODEL` defaults to `ON`. The core test application sets it to `OFF` to build only the private operator registration and test headers, without the streaming API implementation or a duplicate model package in every operator-test firmware. Normal applications keep the default full model component.
+
 See `examples/doanet` for a PCM replay and CPU/memory measurement example, and `examples/doanet/RESULTS.md` for measured accuracy, CPU duty and model memory. The example does not validate a board-specific microphone interface.

@@ -7,6 +7,20 @@ endif()
 set(cmake_dir ${espdl_dir}/fbs_loader/cmake)
 include(${cmake_dir}/utilities.cmake)
 
+option(DOANET_EMBED_MODEL "Build the DOAnet streaming API and embed the production model" ON)
+if (NOT DOANET_EMBED_MODEL)
+    idf_component_register(
+        SRCS
+            operators/register.cpp
+        INCLUDE_DIRS
+            .
+            operators
+        REQUIRES
+            esp-dl
+    )
+    return()
+endif()
+
 set(DOANET_CHUNK_SAMPLES 1536 CACHE STRING "Samples per streaming call")
 set(DOANET_COMPUTE_SAMPLES ${DOANET_CHUNK_SAMPLES} CACHE STRING "Samples actually processed per call")
 set(DOANET_QUIET 1 CACHE STRING "Disable nonessential inference logging")
