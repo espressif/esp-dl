@@ -82,7 +82,10 @@ def main():
     parser.add_argument(
         "--model-root",
         type=pathlib.Path,
-        default=pathlib.Path(__file__).resolve().parents[1] / "main" / "models",
+        default=pathlib.Path(__file__).resolve().parents[3]
+        / "models"
+        / "doanet"
+        / "models",
     )
     parser.add_argument("--targets", default="esp32p4,esp32s31,esp32s3")
     parser.add_argument("--output", type=pathlib.Path)

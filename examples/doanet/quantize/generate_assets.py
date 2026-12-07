@@ -27,7 +27,8 @@ def main():
         "};\n"
         "} // namespace doanet\n"
     )
-    (EXAMPLE / "main" / "mpe_ideal.hpp").write_text(header)
+    mpe_header = EXAMPLE.parents[1] / "models" / "doanet" / "mpe_ideal.hpp"
+    mpe_header.write_text(header)
 
     audio, sr = sf.read(WAV, dtype="int16", always_2d=True)
     if sr != FS or audio.shape[1] < 4:
@@ -37,7 +38,7 @@ def main():
     asset_dir.mkdir(exist_ok=True)
     output = asset_dir / "doanet_test_4ch_s16le"
     clip.tofile(output)
-    print(f"Wrote {EXAMPLE / 'main' / 'mpe_ideal.hpp'}")
+    print(f"Wrote {mpe_header}")
     print(f"Wrote {output}: {clip.shape}")
 
 

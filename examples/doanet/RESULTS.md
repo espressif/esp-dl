@@ -188,7 +188,7 @@ The S31 result also proves stateful streaming execution, not real-time complianc
 - The 128-sample startup path produces zero STFT frames before the first complete window. The delivered 512-sample configuration avoids that startup failure. An 8 ms implementation requires explicit startup scheduling and has not been validated.
 - No real-time microphone capture, moving-source accuracy, or multi-source accuracy has been validated.
 
-Serial logs: `serial_p4_final.log` and `serial_s31.log`. Quantization reports: `main/models/esp32p4/doanet_int16_accuracy.json` and `main/models/esp32s31/doanet_int16_accuracy.json`.
+Serial logs: `serial_p4_final.log` and `serial_s31.log`. Quantization reports: `models/doanet/models/esp32p4/doanet_int16_accuracy.json` and `models/doanet/models/esp32s31/doanet_int16_accuracy.json`.
 
 ## CMU diagnosis and corrected offline baseline
 

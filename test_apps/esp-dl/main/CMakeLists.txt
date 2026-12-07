@@ -14,6 +14,11 @@ set(requires    unity
                 esp-dl
                 esp_timer)
 
+if(IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s31" OR IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND srcs "${PROJECT_DIR}/../../models/doanet/test/test_channel_aggregation.cpp")
+    list(APPEND requires doanet)
+endif()
+
 idf_component_register(SRCS ${srcs}
                        REQUIRES ${requires}
                        WHOLE_ARCHIVE)

@@ -6,11 +6,12 @@ add_compile_options(-fdiagnostics-color=always)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
-    set(EXTRA_COMPONENT_DIRS "$ENV{IDF_PATH}/tools/test_apps/components"
-                            "../../esp-dl")
+    set(EXTRA_COMPONENT_DIRS "$ENV{IDF_PATH}/tools/test_apps/components" "../../esp-dl")
 else()
-    set(EXTRA_COMPONENT_DIRS "$ENV{IDF_PATH}/tools/unit-test-app/components"
-                            "../../esp-dl")
+    set(EXTRA_COMPONENT_DIRS "$ENV{IDF_PATH}/tools/unit-test-app/components" "../../esp-dl")
+endif()
+if(IDF_TARGET STREQUAL "esp32p4" OR IDF_TARGET STREQUAL "esp32s31" OR IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND EXTRA_COMPONENT_DIRS "../../models/doanet")
 endif()
 
 project(dl_ops_test)

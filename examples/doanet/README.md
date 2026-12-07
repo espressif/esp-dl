@@ -16,7 +16,7 @@ The default geometry is a right-handed circular array with 5 cm radius. Micropho
 | Network | CIFE, four STDP blocks, SSMB, mixed INT16/FP32 |
 | State | Five CIFE caches, three SSMB caches and all unidirectional GRU states |
 
-`no_stft` means the `.espdl` graph does not contain the original STFT convolution. `main/stft_feature.cpp` computes the same features with the chip FFT implementation. Do not feed raw PCM directly into this model.
+`no_stft` means the `.espdl` graph does not contain the original STFT convolution. `models/doanet/stft_feature.cpp` computes the same features with the chip FFT implementation. Do not feed raw PCM directly into this model.
 
 The application normally reads the last output frame. `DOANET_DOA_OFFSET_DEG` converts raw model bins to device azimuth and defaults to 0; calibrate it for the physical array rather than reusing an offset from another dataset.
 
@@ -28,7 +28,7 @@ The application normally reads the last output frame. `DOANET_DOA_OFFSET_DEG` co
 - 6: DOA every 576 ms, the P4 default.
 - 10: DOA every 960 ms, the S31/S3 default and their lowest measured CPU setting.
 
-`main/CMakeLists.txt` selects the target-specific default; an explicit CMake/cache value overrides it. The source fallback in `app_main.cpp` is 6.
+`models/doanet/CMakeLists.txt` selects the target-specific default; an explicit CMake/cache value overrides it. The source fallback in `app_main.cpp` is 6.
 
 Sparse inference is not equivalent to full-rate continuous input. Skipped chunks do not produce DOA or enter the network. GRU and convolution states are not reset between inference calls, but the intermediate audio is absent from the model. Only actual outputs are scored; full audio duration remains the CPU-duty denominator.
 
@@ -53,7 +53,7 @@ cd esp-dl/examples/doanet/quantize
 /home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python generate_assets.py
 ```
 
-Use the selected model already present under `main/models/<target>/`. Regenerate it only when changing weights or quantization; see `quantize/README.md`.
+Use the selected model already present under `models/doanet/models/<target>/`. Regenerate it only when changing weights or quantization; see `quantize/README.md`. The model and model API are versioned independently in [`models/doanet`](../../models/doanet), and this example uses only `doanet::DoaNet` for inference and profiling.
 
 ESP32-P4:
 

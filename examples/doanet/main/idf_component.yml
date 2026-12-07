@@ -1,4 +1,4 @@
 dependencies:
-  espressif/esp-dl:
-    version: ">=3.3.15"
-    override_path: "../../../esp-dl"
+  espressif/doanet:
+    version: "*"
+    override_path: "../../../models/doanet"

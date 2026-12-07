@@ -23,9 +23,9 @@ The original continuous INT16 baseline has 492 results, circular MAE 3.52°, ±1
 
 Useful implementation paths:
 
-- `examples/doanet/main/stft_feature.cpp`
+- `models/doanet/stft_feature.cpp`
 - `examples/doanet/quantize/quantize.py`
-- `esp-dl/dl/module/include/dl_module_channel_aggregation.hpp`
+- `models/doanet/operators/dl_module_channel_aggregation.hpp`
 - `esp-dl/dl/module/include/dl_module_softmax.hpp`
 - `esp-dl/dl/tensor/src/dl_tensor_base.cpp`
 - `examples/doanet/quantize/run_cmu_batch.py`

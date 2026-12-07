@@ -25,7 +25,7 @@ from calibration import make_loader
 from gi_doaenet_export import load_models
 
 EXAMPLE = pathlib.Path(__file__).resolve().parents[1]
-MODEL_ROOT = EXAMPLE / "main" / "models"
+MODEL_ROOT = EXAMPLE.parents[1] / "models" / "doanet" / "models"
 GI_OFFSET = 357.4093
 
 

@@ -2,6 +2,7 @@
 
 #include "array_geometry.hpp"
 #include "dl_model_base.hpp"
+#include "doanet.hpp"
 #include "stft_feature.hpp"
 
 #include <cstdint>
@@ -14,15 +15,6 @@ namespace doanet {
 #ifndef DOANET_FEATURE_INPUT
 #define DOANET_FEATURE_INPUT 1
 #endif
-
-struct DoaResult {
-    int model_bin;
-    float azimuth_deg;
-    float peak;
-    int64_t latency_us;
-    int time_major_bin;
-    int64_t frontend_latency_us;
-};
 
 class GiDoaStream {
 public:

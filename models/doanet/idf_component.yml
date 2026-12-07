@@ -1,0 +1,14 @@
+version: "0.1.0"
+license: "MIT"
+targets:
+  - esp32p4
+  - esp32s31
+  - esp32s3
+description: DOAnet four-microphone direction-of-arrival model, streaming model API and model-private operators.
+url: https://github.com/espressif/esp-dl
+dependencies:
+  espressif/esp-dl:
+    version: "~3.3.15"
+    override_path: "../../esp-dl"
+  espressif/dl_fft:
+    version: ">=0.8.0"

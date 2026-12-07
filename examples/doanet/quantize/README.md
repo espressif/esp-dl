@@ -27,7 +27,7 @@ done
 $PY generate_assets.py
 ```
 
-Each command independently exports `main/models/<target>/doanet_int16_no_stft_streaming_mf1536.espdl`. Do not copy a P4 binary to another target.
+Each command independently exports `models/doanet/models/<target>/doanet_int16_no_stft_streaming_mf1536.espdl`. Do not copy a P4 binary to another target.
 
 The streaming graph has:
 

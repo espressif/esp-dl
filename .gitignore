@@ -36,4 +36,6 @@ examples/doanet/main/models/**/*.espdl
 !examples/doanet/main/models/**/doanet_int16_no_stft_streaming_mf1536.espdl
 examples/doanet/main/models/**/*.csv
 examples/doanet/main/models/**/*.json
+models/doanet/models/**/*.espdl
+!models/doanet/models/**/doanet_int16_no_stft_streaming_mf1536.espdl
 test_apps/esp-dl/*.log

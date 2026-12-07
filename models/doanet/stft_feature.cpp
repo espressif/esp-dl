@@ -33,8 +33,9 @@ int32_t rounded_divide(int32_t value, int32_t divisor)
 }
 } // namespace
 
-StftFeature::StftFeature()
+StftFeature::StftFeature() : fft_(nullptr), work_(nullptr)
 {
+    work_ = static_cast<int16_t *>(heap_caps_aligned_alloc(16, kFftSize * sizeof(*work_), MALLOC_CAP_8BIT));
     fft_ = dl_rfft_s16_init(kFftSize, MALLOC_CAP_8BIT);
     for (int index = 0; index < kFftSize; ++index) {
         const float window = 0.5f - 0.5f * std::cos(2.0f * static_cast<float>(M_PI) * index / kFftSize);
@@ -44,12 +45,13 @@ StftFeature::StftFeature()
 
 StftFeature::~StftFeature()
 {
+    heap_caps_free(work_);
     dl_rfft_s16_deinit(fft_);
 }
 
 bool StftFeature::run(const int16_t *channel_planar, dl::TensorBase *output)
 {
-    if (!fft_ || output->get_shape().size() != 4 || output->get_shape()[3] != kModelFrames ||
+    if (!fft_ || !work_ || output->get_shape().size() != 4 || output->get_shape()[3] != kModelFrames ||
         (kFeaturePool > 1 && kModelFrames != 1)) {
         return false;
     }
