@@ -1,5 +1,10 @@
+#pragma once
+
+#include "dl_base_clip.hpp"
 #include "dl_module_base.hpp"
 #include "dl_module_lut.hpp"
+#include <type_traits>
+
 namespace dl {
 namespace module {
 
@@ -81,6 +86,13 @@ public:
         T *output_ptr = (T *)output->get_element_ptr();
         T min_value = min == nullptr ? std::numeric_limits<T>::min() : min->get_element<T>(0);
         T max_value = max == nullptr ? std::numeric_limits<T>::max() : max->get_element<T>(0);
+
+        if constexpr (std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t>) {
+            if (input->exponent == output->exponent) {
+                base::clip(output_ptr, input_ptr, input->size, min_value, max_value);
+                return;
+            }
+        }
 
         float rescale = DL_SCALE(input->exponent) * DL_RESCALE(output->exponent);
         for (size_t i = 0; i < input->size; i++) {
