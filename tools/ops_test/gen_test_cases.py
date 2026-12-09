@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 
 import argparse
+import hashlib
 import importlib
 import math
 import os
+import random
 import re
 import sys
 from typing import (
     Iterable,
 )
 
+import numpy as np
 import onnx
 import toml
 import torch
@@ -19,7 +22,23 @@ from esp_ppq.quantization.optim import *
 from torch.utils.data import DataLoader
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-torch.manual_seed(42)
+
+_DEFAULT_SEED = 42
+
+
+def derive_case_seed(base_seed: int, op_type: str, case_name: str) -> int:
+    """Derive a deterministic 31-bit seed independent of op/case ordering."""
+    key = f"{base_seed}:{op_type}:{case_name}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    return int.from_bytes(digest[:4], "little") & 0x7FFFFFFF
+
+
+def seed_case_rng(seed: int) -> None:
+    """Reset Python, NumPy, and PyTorch RNGs for a single test case."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
 
 _VALID_QUANT_TYPES = ("w8a8", "w8a16", "w16a16", "none")
 _QUANT_TYPE_ACT_BITS = {"w8a8": 8, "w8a16": 16, "w16a16": 16, "none": 8}
@@ -374,6 +393,7 @@ if __name__ == "__main__":
 
     # load config
     config = toml.load(args.config)
+    meta_seed = int(config.get("meta", {}).get("seed", _DEFAULT_SEED))
 
     use_float = args.float or args.bits > 16
     quant_type = resolve_quant_type(args.quant_type, args.bits, use_float)
@@ -388,6 +408,7 @@ if __name__ == "__main__":
             pkg = importlib.import_module(op_test_config[op_type]["package"])
             op_configs = op_test_config[op_type]["cfg"]
             op_test_func = op_test_config[op_type]["test_func"]
+            op_base_seed = int(op_test_config[op_type].get("seed", meta_seed))
             op_quant_types = {
                 _CFG_TO_QUANT_TYPE.get(item, item)
                 for item in op_test_config[op_type].get("quant_type", [])
@@ -406,6 +427,7 @@ if __name__ == "__main__":
                 export_path = os.path.join(
                     args.output_path, op_export_dirname(op_type, quant_type)
                 )
+                seen_prefixes = set()
                 for cfg in op_configs:
                     if "quant_type" in cfg:
                         cfg_quant_types = {
@@ -414,6 +436,12 @@ if __name__ == "__main__":
                         }
                         if quant_type not in cfg_quant_types:
                             continue
+                    export_prefix = cfg["export_name_prefix"]
+                    if export_prefix in seen_prefixes:
+                        raise ValueError(
+                            f"Duplicate export_name_prefix '{export_prefix}' in op '{op_type}'"
+                        )
+                    seen_prefixes.add(export_prefix)
                     cfg["per_channel_enable"] = per_channel_enable
                     test_max_error = resolve_max_error(
                         quant_type,
@@ -421,6 +449,11 @@ if __name__ == "__main__":
                         op_test_config[op_type],
                         op_test_config[op_type].get(args.target),
                         cfg,
+                    )
+                    case_seed = (
+                        int(cfg["seed"]) & 0x7FFFFFFF
+                        if "seed" in cfg
+                        else derive_case_seed(op_base_seed, op_type, export_prefix)
                     )
                     print(
                         "target: ",
@@ -437,7 +470,10 @@ if __name__ == "__main__":
                         quant_type,
                         "test_max_error: ",
                         test_max_error,
+                        "seed: ",
+                        case_seed,
                     )
+                    seed_case_rng(case_seed)
                     op = getattr(pkg, op_test_func)(cfg)
                     BaseInferencer(
                         op,
@@ -457,6 +493,12 @@ if __name__ == "__main__":
                 )
     else:
         model_config = config["models_test"][args.models]
+        model_seed = (
+            int(model_config["seed"]) & 0x7FFFFFFF
+            if "seed" in model_config
+            else derive_case_seed(meta_seed, "model", args.models)
+        )
+        seed_case_rng(model_seed)
         model = onnx.load(model_config["onnx_model_path"])
         BaseInferencer(
             model,

@@ -1,5 +1,7 @@
 [meta]
-    seed = 0
+    seed = 0                # Base salt for SHA-256 per-model seed derivation
+                            # (defaults to 42 if omitted). Model-level `seed` is
+                            # used directly (31-bit).
     batch_size = 1
     calib_steps = 8         # The minimum value for calib_steps is 8.
     model_version = 1
