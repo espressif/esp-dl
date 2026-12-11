@@ -114,6 +114,7 @@ TEST_CASE("Test dl base dotprod f32: precision and speed", "[pie]")
     }
 }
 
+#if CONFIG_PIE_V2_BOOST
 static uint32_t mat_vecs_lcg(uint32_t &state)
 {
     state = state * 1664525u + 1013904223u;
@@ -171,6 +172,7 @@ static int16_t dotprod_s8_scalar_ref(const int8_t *a, const int8_t *b, int cols,
     }
     return (int16_t)sum;
 }
+#endif
 
 TEST_CASE("Test dl base mat_vecs s8 PIE: half-even rounding", "[pie][dotprod]")
 {

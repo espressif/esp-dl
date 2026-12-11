@@ -427,8 +427,11 @@ __attribute__((noinline)) void attention_forward_impl(const TensorBase *q_t,
                   "split int16 exponentials must fit tile_buf.exp_scores");
     static_assert(sizeof(AttentionTileBuffer::dots) >= 4 * 256, "K head-gather staging must fit tile_buf.dots");
 
+#if CONFIG_PIE_V2_BOOST
+    // Only the PIE v2 V-cache repack indexes tiles. Other targets leave this unused.
     const int n_k_tiles = (Lk + ATTENTION_KEY_TILE_SIZE - 1) / ATTENTION_KEY_TILE_SIZE;
     const int v_tile_stride = static_cast<int>(attention_v_tile_bytes(D_pad, qkv_element_size<qkv_dtype>()));
+#endif
     head_chunk_size = (group == 1 && cache_plan.chunks_heads && requires_kv_cache) ? std::max(1, head_chunk_size) : 1;
     if (requires_kv_cache) {
         const size_t required_k_bytes = static_cast<size_t>(head_chunk_size) * k_head_bytes;

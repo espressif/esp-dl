@@ -322,8 +322,6 @@ void rope_rows_typed(const RopeArgs &args)
     if (simd_shape_ok) {
         dl_esp32p4_cfg_round(ROUND_MODE_HALF_EVEN);
     }
-#else
-    const bool simd_shape_ok = false;
 #endif
 
     int flat_token = args.token_start;
