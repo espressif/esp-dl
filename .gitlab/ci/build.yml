@@ -92,12 +92,7 @@ build_esp_dl_pdf:
     EXAMPLE_CONFIG: "="
   script:
     - pip install idf_build_apps
-    - |
-      extra_args=""
-      if [ "${TARGET}" = "esp32s3" ]; then
-        extra_args="--check-warnings"
-      fi
-      python test_apps/build_apps.py ${EXAMPLE_DIR} -m ${MODEL_PATH} -t ${TARGET} -vv ${extra_args}
+    - python test_apps/build_apps.py ${EXAMPLE_DIR} -m ${MODEL_PATH} -t ${TARGET} -vv
 
 .build_examples_template:
   extends: .build_template
@@ -127,12 +122,7 @@ build_esp_dl_pdf:
     EXAMPLE_CONFIG: "="
   script:
     - pip install idf_build_apps
-    - |
-      extra_args=""
-      if [ "${TARGET}" = "esp32s3" ]; then
-        extra_args="--check-warnings"
-      fi
-      python test_apps/build_apps.py ${EXAMPLE_DIR} -t ${TARGET} -vv ${extra_args}
+    - python test_apps/build_apps.py ${EXAMPLE_DIR} -t ${TARGET} -vv
 
 build_espdl_ops:
   extends:
@@ -142,13 +132,13 @@ build_espdl_ops:
     - job: "gen_espdl_ops_cases"
       artifacts: true
       optional: true
-  # esp-dl/idf_component.yml: esp32c5 requires IDF >=5.5, esp32s31 requires IDF >=6.0.
+  # esp-dl/idf_component.yml: esp32c5/esp32s31 require IDF >=6.0 (C5 uses 120 MHz PSRAM/flash).
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.3]
         TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -415,7 +405,7 @@ build_dl_fft:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -428,7 +418,7 @@ build_dl_audio:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -441,7 +431,7 @@ build_dl_pie_func:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:

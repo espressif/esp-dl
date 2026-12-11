@@ -252,7 +252,7 @@ bool Conv::fill_args(ConvArgs &args,
         ESP_LOGE("Conv",
                  "Unsupported group=%d (only group=1 or depthwise group=%d is supported)",
                  m_group,
-                 args.input_channel);
+                 static_cast<int>(args.input_channel));
         return false;
     }
 
@@ -305,7 +305,9 @@ bool Conv::fill_args(ConvArgs &args,
         args.mac_shift = output->exponent - filter->exponent - input->exponent;
 #if CONFIG_PIE_V1_BOOST
         if (args.mac_shift < 0) {
-            ESP_LOGE("Conv", "Negative mac_shift (%d) is not supported on PIE v1.", args.mac_shift);
+            ESP_LOGE("Conv",
+                     "Negative mac_shift (%d) is not supported on PIE v1.",
+                     static_cast<int>(args.mac_shift));
             return false;
         }
 #endif

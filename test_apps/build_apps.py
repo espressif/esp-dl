@@ -170,11 +170,11 @@ def main(args):  # type: (argparse.Namespace) -> None
         len(apps_to_build) // APPS_BUILD_PER_JOB + 1,
     )
 
-    # Set on the app objects. find_apps() records this only when it is passed
-    # at discovery time, and build_apps() does not copy it onto apps it is given.
-    if args.check_warnings:
-        for app in apps_to_build:
-            app.check_warnings = True
+    # Every target fails the build when the compiler emits warnings.
+    # find_apps() records this only when it is passed at discovery time, and
+    # build_apps() does not copy the flag onto apps it is given.
+    for app in apps_to_build:
+        app.check_warnings = True
 
     ret_code = build_apps(
         apps_to_build,
@@ -183,7 +183,7 @@ def main(args):  # type: (argparse.Namespace) -> None
         dry_run=False,
         collect_size_info=args.collect_size_info,
         copy_sdkconfig=False,
-        check_warnings=args.check_warnings,
+        check_warnings=True,
     )
     if args.model_path and os.path.exists(args.model_path):
         build_and_copy(apps_to_build, args.model_path)
@@ -262,11 +262,6 @@ if __name__ == "__main__":
         action="count",
         default=0,
         help="Show verbose log message",
-    )
-    parser.add_argument(
-        "--check-warnings",
-        action="store_true",
-        help="Fail the build when the compiler emits warnings",
     )
 
     arguments = parser.parse_args()

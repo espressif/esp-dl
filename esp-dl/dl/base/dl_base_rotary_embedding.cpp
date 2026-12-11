@@ -792,7 +792,9 @@ std::vector<RopeArgs> get_rotary_embedding_operation_args(TensorBase *y,
     }
 
     const int work_elements = x_elements;
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
     const bool can_split = token_count >= 2;
+#endif
     bool auto_dual = false;
 #if CONFIG_PIE_V2_BOOST
     const uintptr_t xy_base_bits = reinterpret_cast<uintptr_t>(x->data) | reinterpret_cast<uintptr_t>(y->data);

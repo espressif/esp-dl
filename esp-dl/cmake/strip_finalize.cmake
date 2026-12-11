@@ -24,6 +24,13 @@ function(_esp_dl_run_cmd label)
     if(NOT _rv EQUAL 0)
         message(FATAL_ERROR "${label} failed (${_rv})\n${_out}${_err}")
     endif()
+    string(STRIP "${_out}" _out_trimmed)
+    if(_out_trimmed)
+        # resolve.py reports a missing-metadata notice on stdout. Keep it out of
+        # stderr so message(WARNING) / the CI warning gate do not treat it as a
+        # compiler warning.
+        message(STATUS "${label}: ${_out_trimmed}")
+    endif()
     string(STRIP "${_err}" _err_trimmed)
     if(_err_trimmed)
         message(WARNING "${label}:\n${_err_trimmed}")

@@ -201,10 +201,12 @@ def resolve_to_req(
 
     for ep, mt in ep_targets:
         if not mt:
+            # Keep this notice off stderr. CMake forwards stderr through
+            # message(WARNING), and the warning gate treats any "warning:"
+            # line as a compiler warning.
             print(
-                f"WARNING: {ep}: model has no 'targets'/'target' metadata; "
-                f"skipping target compatibility check for [{', '.join(req_targets)}]",
-                file=sys.stderr,
+                f"note: {ep}: model has no 'targets'/'target' metadata; "
+                f"skipping target compatibility check for [{', '.join(req_targets)}]"
             )
             continue
         unsupported = [t for t in req_targets if t not in mt]
