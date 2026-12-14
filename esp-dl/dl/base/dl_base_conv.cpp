@@ -305,9 +305,7 @@ bool Conv::fill_args(ConvArgs &args,
         args.mac_shift = output->exponent - filter->exponent - input->exponent;
 #if CONFIG_PIE_V1_BOOST
         if (args.mac_shift < 0) {
-            ESP_LOGE("Conv",
-                     "Negative mac_shift (%d) is not supported on PIE v1.",
-                     static_cast<int>(args.mac_shift));
+            ESP_LOGE("Conv", "Negative mac_shift (%d) is not supported on PIE v1.", static_cast<int>(args.mac_shift));
             return false;
         }
 #endif

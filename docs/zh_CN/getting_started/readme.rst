@@ -31,7 +31,7 @@ ESP-IDF
 ESP-DL 基于 ESP-IDF 运行。有关如何获取 ESP-IDF 的详细说明，请参阅 `ESP-IDF 编程指南 <https://idf.espressif.com>`_。
 
 .. note::
-   请使用 `ESP-IDF <https://github.com/espressif/esp-idf>`_ 的 ``release/v5.3`` 或更高版本。
+   请使用 `ESP-IDF <https://github.com/espressif/esp-idf>`_ 的 ``release/v5.4`` 或更高版本。
 
 .. _requirements_esp_ppq:
 

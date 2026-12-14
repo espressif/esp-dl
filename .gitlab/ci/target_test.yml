@@ -1,5 +1,4 @@
 variables:
-  DOCKER_TARGET_TEST_v5_3_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v5.3:1"
   DOCKER_TARGET_TEST_v5_5_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v5.5:2"
   DOCKER_TARGET_TEST_v6_0_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v6.0:2"
   TEST_CASE_CONFIG: "tools/ops_test/config/op_cfg.toml"
@@ -125,9 +124,6 @@ test_espdl_api:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32s3, esp32]
-        IDF_VERSION: "5.3"
-        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_3_ENV_IMAGE
       - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
         TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE

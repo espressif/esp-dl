@@ -32,7 +32,7 @@ ESP-DL runs based on ESP-IDF. For detailed instructions on how to get ESP-IDF, s
 
 .. note::
 
-   Please use ``release/v5.3`` or higher version of `ESP-IDF <https://github.com/espressif/esp-idf>`_.
+   Please use ``release/v5.4`` or higher version of `ESP-IDF <https://github.com/espressif/esp-idf>`_.
 
 .. _requirements_esp_ppq:
 

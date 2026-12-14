@@ -201,12 +201,13 @@ def resolve_to_req(
 
     for ep, mt in ep_targets:
         if not mt:
-            # Keep this notice off stderr. CMake forwards stderr through
-            # message(WARNING), and the warning gate treats any "warning:"
-            # line as a compiler warning.
+            # Keep this notice on stderr so stdout stays valid YAML when -o is
+            # omitted. Use "note:" (not "WARNING:") so CMake can forward it via
+            # message(STATUS) without tripping the CI warning gate.
             print(
                 f"note: {ep}: model has no 'targets'/'target' metadata; "
-                f"skipping target compatibility check for [{', '.join(req_targets)}]"
+                f"skipping target compatibility check for [{', '.join(req_targets)}]",
+                file=sys.stderr,
             )
             continue
         unsupported = [t for t in req_targets if t not in mt]

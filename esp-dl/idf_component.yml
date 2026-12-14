@@ -1,4 +1,4 @@
-version: "3.3.16"
+version: "3.3.17"
 license: "MIT"
 targets:
   - esp32
@@ -16,7 +16,7 @@ dependencies:
   idf:
     matches:
       - if: target in ["esp32", "esp32c2", "esp32c3", "esp32c6", "esp32p4", "esp32s2", "esp32s3"]
-        version: ">=5.3"
+        version: ">=5.4"
       - if: "target == esp32c5"
         version: ">=6.0"
       - if: "target == esp32s31"

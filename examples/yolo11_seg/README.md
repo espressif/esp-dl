@@ -1,10 +1,10 @@
 [supported]: https://img.shields.io/badge/-supported-green "supported"
 
-| Chip     | ESP-IDF v5.3           | ESP-IDF v5.4           |
-|----------|------------------------|------------------------|
-| ESP32-S3 | ![alt text][supported] | ![alt text][supported] |
-| ESP32-S31 | ![alt text][supported] | ![alt text][supported] |
-| ESP32-P4 | ![alt text][supported] | ![alt text][supported] |
+| Chip      | ESP-IDF v5.4           |
+| --------- | ---------------------- |
+| ESP32-S3  | ![alt text][supported] |
+| ESP32-S31 | ![alt text][supported] |
+| ESP32-P4  | ![alt text][supported] |
 
 # Yolo11 Segmentation Example
 
