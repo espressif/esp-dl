@@ -3,6 +3,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -11,10 +12,6 @@ import time
 import serial
 
 EXAMPLE = pathlib.Path(__file__).resolve().parents[1]
-SOURCE_DIR = pathlib.Path(
-    "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/data_4mic_r5cm_quite"
-)
-IDF_EXPORT = "/home/shenxiaozheng/esp/idf_v61/export.sh"
 CHUNK_PATTERN = re.compile(
     r"chunk=(\d+) t=([0-9.]+) s model_bin=(\d+) doa=([0-9.]+) deg "
     r"peak=([0-9.]+) latency=(\d+) us(?: time_bin=(\d+))?(?: frontend=(\d+) us)?"
@@ -63,14 +60,13 @@ def build_and_capture(wav, angle, args):
         f"-DDOANET_CHUNK_SAMPLES={args.chunk_samples} -DDOANET_COMPUTE_SAMPLES={args.compute_samples} "
         f"-DDOANET_STREAM_MODEL_NAME={args.stream_model_name} "
         f"-DDOANET_OFFLINE_MODEL_NAME={args.stream_model_name} "
-        f"-DDOANET_PCM_ASSET={asset_name} -DDOANET_PCM_FRAMES={len(audio)} "
+        f"-DDOANET_PCM_ASSET={asset_name} "
         f"-DDOANET_QUIET={0 if args.profile else 1} -DDOANET_PRINT_ALL_CHUNKS=1 "
         f"-DDOANET_RUN_OFFLINE_TEST=0 -DDOANET_OFFLINE_EVAL=0 "
         f"-DDOANET_OUTPUT_TIME_MAJOR={args.output_time_major} "
         f"-DDOANET_DOA_OFFSET_DEG={args.doa_offset_deg}f "
         f"-DDOANET_REBUILD_PER_CHUNK={args.rebuild_per_chunk} "
         f"-DDOANET_RECREATE_PER_CHUNK={args.recreate_per_chunk} "
-        f"-DDOANET_DEBUG_INPUT={args.debug_input} "
         f"-DDOANET_FEATURE_INPUT={args.feature_input} "
         f"-DDOANET_STFT_HOP={args.stft_hop} "
         f"-DDOANET_FEATURE_POOL={args.feature_pool} "
@@ -101,13 +97,17 @@ def build_and_capture(wav, angle, args):
     with serial.Serial(args.port, 115200, timeout=1) as port:
         start = time.time()
         with log_path.open("wb") as log:
+            marker = b"PSRAM free heap"
+            previous_tail = b""
             while time.time() - start < 60:
                 data = port.read(port.in_waiting or 1)
                 if data:
                     log.write(data)
                     log.flush()
-                    if b"PSRAM free heap" in data:
+                    combined = previous_tail + data
+                    if marker in combined:
                         break
+                    previous_tail = combined[-(len(marker) - 1) :]
     text = log_path.read_bytes().replace(b"\x00", b"").decode(errors="replace")
     rows = []
     for match in CHUNK_PATTERN.finditer(text):
@@ -160,17 +160,32 @@ def main():
     parser.add_argument("--doa-offset-deg", type=float, default=0.0)
     parser.add_argument("--rebuild-per-chunk", type=int, choices=[0, 1], default=0)
     parser.add_argument("--recreate-per-chunk", type=int, choices=[0, 1], default=0)
-    parser.add_argument("--debug-input", type=int, choices=[0, 1], default=0)
     parser.add_argument("--feature-input", type=int, choices=[0, 1], default=1)
     parser.add_argument("--profile", type=int, choices=[0, 1], default=0)
     parser.add_argument(
         "--target", choices=["esp32p4", "esp32s31", "esp32s3"], default="esp32p4"
     )
-    parser.add_argument("--idf-export", default=IDF_EXPORT)
+    parser.add_argument(
+        "--source-dir",
+        type=pathlib.Path,
+        default=os.environ.get("DOANET_CMU_DIR"),
+    )
+    parser.add_argument(
+        "--idf-export",
+        default=(
+            pathlib.Path(os.environ["IDF_PATH"]) / "export.sh"
+            if os.environ.get("IDF_PATH")
+            else None
+        ),
+    )
     parser.add_argument("--build-dir", default="build_p4")
     parser.add_argument("--port", default="/dev/ttyACM0")
     parser.add_argument("--flash-baud", type=int, default=921600)
     args = parser.parse_args()
+    if not args.source_dir:
+        raise ValueError("Provide --source-dir or set DOANET_CMU_DIR")
+    if not args.idf_export:
+        raise ValueError("Provide --idf-export or set IDF_PATH")
     if args.infer_interval is None:
         args.infer_interval = 10 if args.target in {"esp32s31", "esp32s3"} else 6
     if args.infer_interval < 1:
@@ -180,7 +195,7 @@ def main():
     summaries = []
 
     for angle in (int(value) for value in args.angles.split(",")):
-        wav = SOURCE_DIR / f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav"
+        wav = args.source_dir / f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav"
         if not wav.exists():
             raise FileNotFoundError(wav)
         print(f"=== angle {angle:03d} ===", flush=True)
@@ -200,8 +215,8 @@ def main():
                 **metadata,
                 "first_output_wall_latency_us": int(first[1]),
                 "mean_latency_us": sum(latencies) / len(latencies),
-                "p95_latency_us": sorted(latencies)[int(len(latencies) * 0.95) - 1],
-                "p99_latency_us": sorted(latencies)[int(len(latencies) * 0.99) - 1],
+                "p95_latency_us": sorted(latencies)[(len(latencies) - 1) * 95 // 100],
+                "p99_latency_us": sorted(latencies)[(len(latencies) - 1) * 99 // 100],
                 "max_latency_us": max(latencies),
                 "model_duty_percent": float(duty[1]),
                 "deadline_misses": int(misses[1]),

@@ -1,3 +1,4 @@
+import os
 import pathlib
 
 import numpy as np
@@ -8,22 +9,28 @@ from torch.utils.data import DataLoader, Dataset
 
 from gi_doaenet_export import FS, microphone_positions
 
-DATASET = pathlib.Path("/home/shenxiaozheng/dataset/doa_dataset_rms12_20261109_194724")
+
+def resolve_dataset(dataset=None):
+    root = pathlib.Path(dataset or os.environ.get("DOANET_CALIBRATION_DATASET", ""))
+    if not root.is_dir():
+        raise ValueError("Provide --dataset or set DOANET_CALIBRATION_DATASET")
+    return root
 
 
 class DoaClipDataset(Dataset):
-    def __init__(self, records, mpe, samples, seed):
+    def __init__(self, records, mpe, samples, seed, dataset):
         self.records = records
         self.mpe = mpe.astype(np.float32)
         self.samples = samples
         self.seed = seed
+        self.dataset = resolve_dataset(dataset)
 
     def __len__(self):
         return len(self.records)
 
     def __getitem__(self, index):
         meta = self.records[index]
-        wav = DATASET / "recordings" / meta["name"]
+        wav = self.dataset / "recordings" / meta["name"]
         audio, sr = sf.read(wav, dtype="float32", always_2d=True)
         if sr != FS or audio.shape[1] < 4:
             raise ValueError(f"Unsupported audio: {wav}")
@@ -36,8 +43,9 @@ class DoaClipDataset(Dataset):
         return torch.from_numpy(clip), torch.from_numpy(self.mpe)
 
 
-def select_records(per_group=2):
-    manifest = pd.read_csv(DATASET / "manifest.csv")
+def select_records(dataset, per_group=2):
+    dataset = resolve_dataset(dataset)
+    manifest = pd.read_csv(dataset / "manifest.csv")
     manifest["name"] = manifest.record_file.str.removeprefix("recordings/")
     groups = []
     for _, group in manifest.groupby(
@@ -72,14 +80,21 @@ class FeatureDataset(Dataset):
 
 
 def make_loader(
-    original, variant, samples, calib_steps, seed=20261117, feature_input=False
+    original,
+    variant,
+    samples,
+    calib_steps,
+    seed=20261117,
+    feature_input=False,
+    dataset=None,
 ):
-    calibration, evaluation = select_records()
+    calibration, evaluation = select_records(dataset)
     mpe = original.MPE(torch.from_numpy(microphone_positions(variant)).unsqueeze(0))[
         0
     ].numpy()
-    dataset = DoaClipDataset(calibration, mpe, samples, seed)
-    eval_dataset = DoaClipDataset(evaluation, mpe, samples, seed + 1000)
+    dataset_root = resolve_dataset(dataset)
+    dataset = DoaClipDataset(calibration, mpe, samples, seed, dataset_root)
+    eval_dataset = DoaClipDataset(evaluation, mpe, samples, seed + 1000, dataset_root)
     if feature_input:
         dataset = FeatureDataset(dataset, original.STFT.weight)
         eval_dataset = FeatureDataset(eval_dataset, original.STFT.weight)

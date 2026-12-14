@@ -99,7 +99,7 @@ GiDoaStream::GiDoaStream(dl::Model *model) : model_(model)
     frontend_latencies_.reserve(1024);
 }
 
-DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
+std::optional<DoaResult> GiDoaStream::run_chunk(const int16_t *channel_planar)
 {
 #ifndef DOANET_REBUILD_PER_CHUNK
 #define DOANET_REBUILD_PER_CHUNK 0
@@ -119,11 +119,11 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
     output_ = model_->get_outputs().begin()->second;
 #endif
     const int64_t frontend_start = esp_timer_get_time();
-    model_->zero_variable_arena();
     fill_mpe(mpe_input_);
 #if DOANET_FEATURE_INPUT
     if (!stft_.run(channel_planar, audio_input_)) {
         ESP_LOGE(kTag, "STFT feature generation failed");
+        return std::nullopt;
     }
 #else
     if (audio_input_->get_dtype() == dl::DATA_TYPE_INT8) {
@@ -143,47 +143,6 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
     const int64_t frontend_latency = esp_timer_get_time() - frontend_start;
     frontend_latencies_.push_back(frontend_latency);
 
-#ifndef DOANET_DEBUG_INPUT
-#define DOANET_DEBUG_INPUT 0
-#endif
-#if DOANET_DEBUG_INPUT
-    static bool input_inspected = false;
-    if (!input_inspected) {
-        input_inspected = true;
-        model_->get_fbs_model()->load_map();
-        for (auto &item : model_->get_inputs()) {
-            dl::TensorBase *reference = model_->get_fbs_model()->get_test_input_tensor(item.first);
-            if (!reference) {
-                continue;
-            }
-            const int16_t *expected = reference->get_element_ptr<int16_t>();
-            const int16_t *actual = item.second->get_element_ptr<int16_t>();
-            int mismatches = 0;
-            int max_error = 0;
-            for (int i = 0; i < item.second->get_size() && i < reference->get_size(); ++i) {
-                const int error = std::abs(static_cast<int>(actual[i]) - static_cast<int>(expected[i]));
-                mismatches += error != 0;
-                max_error = std::max(max_error, error);
-            }
-            ESP_LOGI(kTag,
-                     "Input %s exponent=%d/%d mismatches=%d max_error=%d",
-                     item.first.c_str(),
-                     item.second->get_exponent(),
-                     reference->get_exponent(),
-                     mismatches,
-                     max_error);
-            int printed = 0;
-            for (int i = 0; i < item.second->get_size() && i < reference->get_size() && printed < 8; ++i) {
-                if (actual[i] != expected[i]) {
-                    ESP_LOGI(kTag, "%s[%d] actual=%d expected=%d", item.first.c_str(), i, actual[i], expected[i]);
-                    ++printed;
-                }
-            }
-            delete reference;
-        }
-    }
-#endif
-
 #ifndef DOANET_RUNTIME_MODE
 #define DOANET_RUNTIME_MODE dl::RUNTIME_MODE_AUTO
 #endif
@@ -191,84 +150,6 @@ DoaResult GiDoaStream::run_chunk(const int16_t *channel_planar)
     model_->run(DOANET_RUNTIME_MODE);
     const int64_t latency = esp_timer_get_time() - start;
     latencies_.push_back(latency);
-
-#if DOANET_DEBUG_INPUT
-    static bool output_inspected = false;
-    if (!output_inspected) {
-        output_inspected = true;
-        const std::string final_name = model_->get_outputs().begin()->first;
-        const std::string names[] = {
-            "/STFT/Gather_output_0",
-            "/CIFE/ResidualConvBlocks.3/Add_output_0",
-            "/dualpath_block_list.0/Add_2_output_0",
-            "/dualpath_block_list.3/Add_2_output_0",
-            "/SSMBs/ResidualConvBlocks.2/Add_output_0",
-            final_name,
-        };
-        for (const auto &name : names) {
-            dl::TensorBase *actual_tensor = model_->get_intermediate(name);
-            dl::TensorBase *reference = model_->get_fbs_model()->get_test_output_tensor(name);
-            if (!actual_tensor || !reference) {
-                ESP_LOGI(kTag, "Output %s unavailable actual=%p reference=%p", name.c_str(), actual_tensor, reference);
-                continue;
-            }
-            const int16_t *actual = actual_tensor->get_element_ptr<int16_t>();
-            const int16_t *expected = reference->get_element_ptr<int16_t>();
-            int mismatches = 0;
-            int max_error = 0;
-            int first_mismatch = -1;
-            for (int i = 0; i < actual_tensor->get_size() && i < reference->get_size(); ++i) {
-                const int error = std::abs(static_cast<int>(actual[i]) - static_cast<int>(expected[i]));
-                if (error && first_mismatch < 0) {
-                    first_mismatch = i;
-                }
-                mismatches += error != 0;
-                max_error = std::max(max_error, error);
-            }
-            ESP_LOGI(kTag,
-                     "Output %s mismatches=%d max_error=%d first=%d",
-                     name.c_str(),
-                     mismatches,
-                     max_error,
-                     first_mismatch);
-            if (first_mismatch >= 0) {
-                ESP_LOGI(kTag, "actual=%d expected=%d", actual[first_mismatch], expected[first_mismatch]);
-            }
-            delete reference;
-        }
-    }
-    const std::string state_names[] = {
-        "PPQ_Variable_116",
-        "PPQ_Variable_536",
-        "/CIFE/init_ConvBlock/Conv_output_0",
-        "/CIFE/ResidualConvBlocks.3/Add_output_0",
-        "/dualpath_block_list.0/rnn/GRU_output_0",
-        "/dualpath_block_list.0/rnn/GRU_output_1",
-        "/dualpath_block_list.0/rnn/GRU_1_output_0",
-        "/dualpath_block_list.0/rnn/GRU_1_output_1",
-        "/dualpath_block_list.3/rnn/GRU_1_output_0",
-        "/SSMBs/ResidualConvBlocks.2/Add_output_0",
-    };
-    for (const auto &name : state_names) {
-        dl::TensorBase *tensor = model_->get_intermediate(name);
-        if (!tensor) {
-            ESP_LOGI(
-                kTag, "State chunk=%u name=%s unavailable", static_cast<unsigned>(latencies_.size() - 1), name.c_str());
-            continue;
-        }
-        const uint8_t *bytes = tensor->get_element_ptr<uint8_t>();
-        uint32_t hash = 2166136261;
-        for (int index = 0; index < tensor->get_bytes(); ++index) {
-            hash = (hash ^ bytes[index]) * 16777619;
-        }
-        ESP_LOGI(kTag,
-                 "State chunk=%u name=%s dtype=%s hash=%08x",
-                 static_cast<unsigned>(latencies_.size() - 1),
-                 name.c_str(),
-                 tensor->get_dtype_string(),
-                 hash);
-    }
-#endif
 
     if (output_->get_dtype() == dl::DATA_TYPE_INT8) {
         return read_doa<int8_t>(output_, latency, frontend_latency);

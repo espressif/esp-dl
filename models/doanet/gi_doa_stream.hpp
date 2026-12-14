@@ -20,7 +20,7 @@ class GiDoaStream {
 public:
     explicit GiDoaStream(dl::Model *model);
 
-    DoaResult run_chunk(const int16_t *channel_planar);
+    std::optional<DoaResult> run_chunk(const int16_t *channel_planar);
     void reset();
     void print_profile() const;
     void print_latency_report() const;

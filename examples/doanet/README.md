@@ -46,19 +46,20 @@ S31 and S3 also have 72/72 hits at ±10°/±20° with zero accuracy drop at inte
 
 ## Build and flash
 
-Generate the embedded PCM asset and MPE header once:
+The default four-second synthetic PCM asset is included at `main/assets/doanet_test_4ch_s16le`; its FP32 reference output is centered at 3° for a 2° source. Regenerate it only when changing the example audio:
 
 ```bash
-cd esp-dl/examples/doanet/quantize
-/home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python generate_assets.py
+python3 examples/doanet/quantize/generate_assets.py
 ```
+
+Use `--wav /path/to/four_channel.wav --output /path/to/asset` for a custom recording. Regenerating the checked-in MPE header is a separate diagnostic step requiring `--write-mpe --checkpoint /path/to/GI_DOAEnet_PM.tar`; `DOANET_GI_ROOT` selects the GI-DOAEnet source tree.
 
 Use the selected model already present under `models/doanet/models/<target>/`. Regenerate it only when changing weights or quantization; see `quantize/README.md`. The model and model API are versioned independently in [`models/doanet`](../../models/doanet), and this example uses only `doanet::DoaNet` for inference and profiling.
 
 ESP32-P4:
 
 ```bash
-source /home/shenxiaozheng/esp/idf_v61/export.sh
+source ${IDF_PATH}/export.sh
 cd esp-dl/examples/doanet
 idf.py -B build_p4 set-target esp32p4
 idf.py -B build_p4 reconfigure -DDOANET_INFER_INTERVAL=6
@@ -68,7 +69,7 @@ idf.py -B build_p4 build flash -p /dev/ttyACM0
 ESP32-S31:
 
 ```bash
-source /home/shenxiaozheng/esp/idf_s31/export.sh
+source ${IDF_PATH}/export.sh
 cd esp-dl/examples/doanet
 idf.py -B build_s31 set-target esp32s31
 idf.py -B build_s31 reconfigure -DDOANET_INFER_INTERVAL=10
@@ -78,7 +79,7 @@ idf.py -B build_s31 build flash -p /dev/ttyUSB0
 ESP32-S3:
 
 ```bash
-source /home/shenxiaozheng/esp/idf_v61/export.sh
+source ${IDF_PATH}/export.sh
 cd esp-dl/examples/doanet
 idf.py -B build_s3 set-target esp32s3
 idf.py -B build_s3 reconfigure -DDOANET_INFER_INTERVAL=10
@@ -91,11 +92,12 @@ On the tested P4 toolchain, the ROM stack-fill operation fails while FreeRTOS cr
 
 ## Evaluation
 
-`quantize/run_cmu_batch.py` builds, flashes and parses per-chunk DOA, model/frontend latency and end-to-end duty. For the validated sparse configuration:
+`quantize/run_cmu_batch.py` builds, flashes and parses per-chunk DOA, model/frontend latency and end-to-end duty. Set `DOANET_CMU_DIR` to the directory containing the external four-channel CMU recordings, activate ESP-IDF so `IDF_PATH` is set, and select the target/port as described above. For the validated sparse configuration:
 
 ```bash
+export DOANET_CMU_DIR=/path/to/four_channel_cmu
 cd esp-dl/examples/doanet/quantize
-PY=/home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python
+PY=python3
 $PY run_cmu_batch.py --chunk-samples 1536 --infer-interval 6 \
   --compute-samples 1536 \
   --stream-model-name doanet_int16_no_stft_streaming_mf1536.espdl \
@@ -108,4 +110,4 @@ For other targets, pass `--target`, `--idf-export`, `--build-dir` and `--port`; 
 
 `PcmStreamSource` replays embedded PCM and does not verify a board-specific I2S/PDM microphone interface. A live source must provide the same channel-planar PCM contract after confirming codec, pins and microphone order.
 
-Generated build directories, logs, output CSVs and PCM assets are excluded from git. `RESULTS.md` contains measured results and `OPTIMIZATION.md` documents accepted and rejected experiments.
+Generated build directories, logs, output CSVs and custom PCM assets are excluded from git; the default synthetic PCM and production models are tracked. `RESULTS.md` contains measured results and `OPTIMIZATION.md` documents accepted and rejected experiments.

@@ -28,11 +28,9 @@ set(DOANET_OFFLINE_EVAL 0 CACHE STRING "Run the offline diagnostic model")
 set(DOANET_RUN_OFFLINE_TEST 0 CACHE STRING "Run embedded offline test vectors")
 set(DOANET_PCM_ASSET doanet_test_4ch_s16le CACHE STRING "Embedded PCM asset filename")
 set(DOANET_PRINT_ALL_CHUNKS 0 CACHE STRING "Print every streaming result")
-set(DOANET_DEBUG_INPUT 0 CACHE STRING "Compare model inputs with embedded reference values")
 set(DOANET_INPUT_INTERLEAVED 0 CACHE STRING "Feed interleaved PCM without channel-planar conversion")
 set(DOANET_OUTPUT_TIME_MAJOR 0 CACHE STRING "Read final spectrum in time-major layout")
 set(DOANET_DOA_OFFSET_DEG 0.0 CACHE STRING "Azimuth offset in degrees")
-set(DOANET_PCM_FRAMES 64000 CACHE STRING "PCM frames in the embedded asset")
 set(DOANET_RUNTIME_MODE dl::RUNTIME_MODE_SINGLE_CORE CACHE STRING "ESP-DL runtime mode")
 set(DOANET_RECREATE_PER_CHUNK 0 CACHE STRING "Recreate model for independent chunks")
 set(DOANET_REBUILD_PER_CHUNK 0 CACHE STRING "Rebuild model arena for independent chunks")
@@ -48,7 +46,7 @@ set(DOANET_INFER_INTERVAL ${DOANET_DEFAULT_INFER_INTERVAL} CACHE STRING "Chunks 
 if (NOT DEFINED DOANET_STREAM_MODEL_NAME)
     set(DOANET_STREAM_MODEL_NAME "doanet_int16_no_stft_streaming_mf${DOANET_CHUNK_SAMPLES}.espdl")
 endif()
-set(DOANET_OFFLINE_MODEL_NAME ${DOANET_STREAM_MODEL_NAME} CACHE STRING "Offline model filename")
+set(DOANET_OFFLINE_MODEL_NAME "doanet_int16_no_stft_offline.espdl" CACHE STRING "Offline diagnostic model filename")
 
 idf_component_register(
     SRC_DIRS
@@ -66,24 +64,23 @@ if (NOT IDF_TARGET STREQUAL "esp32p4" AND NOT IDF_TARGET STREQUAL "esp32s31" AND
     message(FATAL_ERROR "doanet supports esp32p4, esp32s31 and esp32s3")
 endif()
 
-if (NOT DEFINED DOANET_STREAM_MODEL_NAME)
-    set(DOANET_STREAM_MODEL_NAME "doanet_int16_no_stft_streaming_mf1536.espdl")
-endif()
-if (NOT DEFINED DOANET_OFFLINE_MODEL_NAME)
-    set(DOANET_OFFLINE_MODEL_NAME ${DOANET_STREAM_MODEL_NAME})
-endif()
 set(models_dir ${COMPONENT_DIR}/models/${IDF_TARGET})
 set(packed_model ${BUILD_DIR}/espdl_models/model.espdl)
-set(model_files
-    ${models_dir}/${DOANET_OFFLINE_MODEL_NAME}
-    ${models_dir}/${DOANET_STREAM_MODEL_NAME}
-)
+set(model_files ${models_dir}/${DOANET_STREAM_MODEL_NAME})
+if (DOANET_OFFLINE_EVAL OR DOANET_RUN_OFFLINE_TEST)
+    list(APPEND model_files ${models_dir}/${DOANET_OFFLINE_MODEL_NAME})
+endif()
 list(REMOVE_DUPLICATES model_files)
 set(selected_names)
 foreach(model_file IN LISTS model_files)
     get_filename_component(model_name ${model_file} NAME)
     list(APPEND selected_names ${model_name})
     if (NOT EXISTS ${model_file})
+        if (model_name STREQUAL DOANET_OFFLINE_MODEL_NAME)
+            message(FATAL_ERROR
+                "DOAnet offline diagnostic model not found: ${model_file}. "
+                "Generate it with quantize.py or disable DOANET_OFFLINE_EVAL/DOANET_RUN_OFFLINE_TEST.")
+        endif()
         message(FATAL_ERROR "DOAnet model not found: ${model_file}")
     endif()
 endforeach()
@@ -120,13 +117,11 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     DOANET_QUIET=${DOANET_QUIET}
     DOANET_RUNTIME_MODE=${DOANET_RUNTIME_MODE}
     DOANET_PCM_SYMBOL=${DOANET_PCM_ASSET}
-    DOANET_PCM_FRAMES=${DOANET_PCM_FRAMES}
     DOANET_OFFLINE_EVAL=${DOANET_OFFLINE_EVAL}
     DOANET_RUN_OFFLINE_TEST=${DOANET_RUN_OFFLINE_TEST}
     DOANET_PRINT_ALL_CHUNKS=${DOANET_PRINT_ALL_CHUNKS}
     DOANET_OUTPUT_TIME_MAJOR=${DOANET_OUTPUT_TIME_MAJOR}
     DOANET_DOA_OFFSET_DEG=${DOANET_DOA_OFFSET_DEG}
-    DOANET_DEBUG_INPUT=${DOANET_DEBUG_INPUT}
     DOANET_INPUT_INTERLEAVED=${DOANET_INPUT_INTERLEAVED}
     DOANET_RECREATE_PER_CHUNK=${DOANET_RECREATE_PER_CHUNK}
     DOANET_REBUILD_PER_CHUNK=${DOANET_REBUILD_PER_CHUNK}

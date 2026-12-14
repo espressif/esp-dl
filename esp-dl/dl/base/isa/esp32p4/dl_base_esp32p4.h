@@ -170,7 +170,7 @@ void dl_esp32p4_s8_transpose(int8_t *output, const int8_t *input, int N, int M);
 void dl_esp32p4_block_transpose(int8_t *output, const int8_t *input, int N, int M, int K);
 
 /* INT16 transpose kernels.
- *   dl_esp32p4_s16_transpose: N×M int16 matrix, N%8==0, M%8==0.
+ *   dl_esp32p4_s16_transpose: complete 8×8 tiles of an N×M int16 matrix; the caller handles N/M tails.
  *   dl_esp32p4_s16_block_transpose: N×M grid of K-element blocks, any K>=1.
  */
 void dl_esp32p4_s16_transpose(int16_t *output, const int16_t *input, int N, int M);

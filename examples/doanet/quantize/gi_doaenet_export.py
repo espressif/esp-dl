@@ -1,4 +1,5 @@
 import argparse
+import os
 import pathlib
 import sys
 
@@ -6,7 +7,12 @@ import numpy as np
 import torch
 from torch import nn
 
-GI_ROOT = pathlib.Path(__file__).resolve().parents[4] / "third_party" / "GI-DOAEnet"
+GI_ROOT = pathlib.Path(
+    os.environ.get(
+        "DOANET_GI_ROOT",
+        pathlib.Path(__file__).resolve().parents[4] / "third_party" / "GI-DOAEnet",
+    )
+)
 sys.path.insert(0, str(GI_ROOT))
 
 from model.main import GI_DOAEnet

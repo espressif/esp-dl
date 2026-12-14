@@ -1,40 +1,51 @@
+import argparse
 import hashlib
 import json
 import pathlib
 
+import numpy as np
 import soundfile as sf
 
-SOURCE = pathlib.Path(
-    "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/"
-    "data_4mic_r5cm_quite/cmu_arctic_us_aew_a0001_angle_000deg.wav"
-)
-OUTPUT = (
-    pathlib.Path(__file__).resolve().parents[1]
-    / "main"
-    / "assets"
-    / "cmu_angle000_s16le"
-)
+EXAMPLE = pathlib.Path(__file__).resolve().parents[1]
 
 
 def main():
-    audio, sr = sf.read(SOURCE, dtype="int16", always_2d=True)
-    if sr != 16000 or audio.shape[1] != 4:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", type=pathlib.Path, required=True)
+    parser.add_argument(
+        "--output",
+        type=pathlib.Path,
+        default=EXAMPLE / "main" / "assets" / "cmu_angle000_s16le",
+    )
+    parser.add_argument("--angle", type=float, default=0.0)
+    parser.add_argument("--frames", type=int)
+    args = parser.parse_args()
+
+    audio, sample_rate = sf.read(args.source, dtype="int16", always_2d=True)
+    if sample_rate != 16000 or audio.shape[1] != 4:
         raise ValueError("Expected four-channel 16 kHz PCM")
-    OUTPUT.parent.mkdir(exist_ok=True)
-    audio.tofile(OUTPUT)
-    sha256 = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
+    if args.frames is not None:
+        if args.frames < 1:
+            raise ValueError("frames must be positive")
+        if len(audio) < args.frames:
+            audio = np.pad(audio, ((0, args.frames - len(audio)), (0, 0)))
+        audio = audio[: args.frames]
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    audio.tofile(args.output)
     metadata = {
-        "source": str(SOURCE),
-        "sample_rate": sr,
+        "source": str(args.source),
+        "angle_deg": args.angle,
+        "sample_rate": sample_rate,
         "channels": audio.shape[1],
         "frames": len(audio),
-        "duration_s": len(audio) / sr,
+        "duration_s": len(audio) / sample_rate,
         "full_192ms_chunks": len(audio) // 3072,
         "tail_samples": len(audio) % 3072,
-        "sha256": sha256,
-        "asset": str(OUTPUT),
+        "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
+        "asset_sha256": hashlib.sha256(args.output.read_bytes()).hexdigest(),
+        "asset": str(args.output),
     }
-    OUTPUT.with_suffix(".json").write_text(json.dumps(metadata, indent=2))
+    args.output.with_suffix(".json").write_text(json.dumps(metadata, indent=2) + "\n")
     print(json.dumps(metadata, indent=2))
 
 

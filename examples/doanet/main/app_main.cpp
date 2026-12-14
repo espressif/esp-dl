@@ -20,7 +20,7 @@
 #define DOANET_CAT(a, b) DOANET_CAT_(a, b)
 
 extern const int16_t DOANET_PCM_SYMBOL[];
-extern const int16_t DOANET_CAT(DOANET_PCM_SYMBOL, _length);
+extern const uint32_t DOANET_CAT(DOANET_PCM_SYMBOL, _length);
 #define test_pcm DOANET_PCM_SYMBOL
 
 namespace {
@@ -29,6 +29,13 @@ constexpr const char *kTag = "doanet_example";
 
 extern "C" void app_main(void)
 {
+    const size_t frame_bytes = doanet::kMicCount * sizeof(int16_t);
+    const uint32_t pcm_bytes = DOANET_CAT(DOANET_PCM_SYMBOL, _length);
+    if (pcm_bytes == 0 || pcm_bytes % frame_bytes != 0) {
+        ESP_LOGE(kTag, "Invalid PCM byte length: %u", static_cast<unsigned>(pcm_bytes));
+        return;
+    }
+    const size_t pcm_frames = pcm_bytes / frame_bytes;
 #if DOANET_OFFLINE_EVAL
     vTaskDelay(pdMS_TO_TICKS(2000));
 #endif
@@ -36,7 +43,7 @@ extern "C" void app_main(void)
     ESP_LOGI(kTag, "Offline model test: %s", esp_err_to_name(doanet::test_offline_model()));
 #endif
 #if DOANET_OFFLINE_EVAL
-    doanet::run_offline_debug(test_pcm, DOANET_PCM_FRAMES);
+    doanet::run_offline_debug(test_pcm, pcm_frames);
     return;
 #endif
 
@@ -46,7 +53,6 @@ extern "C" void app_main(void)
         return;
     }
 
-    const size_t pcm_frames = DOANET_PCM_FRAMES;
     doanet::PcmStreamSource source(test_pcm, pcm_frames, doanet::kMicCount);
     ESP_LOGI(kTag,
              "PCM frames=%u chunk_samples=%u",

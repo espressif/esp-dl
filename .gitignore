@@ -28,14 +28,11 @@ docs/_build/
 # DOAnet generated experiments
 examples/doanet/output/
 examples/doanet/quantize/output/
-examples/doanet/main/assets/
+examples/doanet/main/assets/*
+!examples/doanet/main/assets/README.md
+!examples/doanet/main/assets/doanet_test_4ch_s16le
 examples/doanet/*.log
 examples/doanet/**/*.onnx
-examples/doanet/*PLAN.md
-examples/doanet/main/models/**/*.espdl
-!examples/doanet/main/models/**/doanet_int16_no_stft_streaming_mf1536.espdl
-examples/doanet/main/models/**/*.csv
-examples/doanet/main/models/**/*.json
 models/doanet/models/**/*.espdl
 !models/doanet/models/**/doanet_int16_no_stft_streaming_mf1536.espdl
 test_apps/esp-dl/*.log

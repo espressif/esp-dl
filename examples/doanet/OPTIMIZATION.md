@@ -50,7 +50,7 @@ Final twelve-angle results and the remaining CPU/accuracy trade-off are recorded
 
 ## Reproduction commands
 
-Run from `esp-dl/examples/doanet/quantize` with `/home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python` as `PY`.
+Run from `esp-dl/examples/doanet/quantize` with `python3` as `PY`.
 
 Accuracy-oriented mixed INT8 model:
 

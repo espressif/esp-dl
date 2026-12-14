@@ -38,14 +38,32 @@ def inspect(path):
         ],
         "streaming_caches": [],
     }
-    expected = (("INT16", "1x4x514x9"), ("INT16", "1x4x128"), ("INT16", "1x360x9"))
+    if graph.InputLength() != 2 or graph.OutputLength() != 1:
+        raise ValueError(
+            f"Expected two inputs and one output, got {graph.InputLength()} and {graph.OutputLength()}"
+        )
+    value_infos = [graph.Input(0), graph.Input(1), graph.Output(0)]
+    exponents = [
+        [value.Exponents(index) for index in range(value.ExponentsLength())]
+        for value in value_infos
+    ]
+    result["input_exponents"] = exponents[:2]
+    result["output_exponents"] = exponents[2:]
+    expected = (
+        ("INT16", "1x4x514x9", -11),
+        ("INT16", "1x4x128", -17),
+        ("INT16", "1x360x9", -15),
+    )
     actual = (*result["inputs"], *result["outputs"])
     if len(actual) != 3:
         raise ValueError(f"Expected two inputs and one output, got {actual}")
-    for values, contract in zip(actual, expected):
-        if not all(item in values for item in contract):
+    for values, actual_exponents, (dtype, shape, exponent) in zip(
+        actual, exponents, expected
+    ):
+        if dtype not in values or shape not in values or actual_exponents != [exponent]:
             raise ValueError(
-                f"Model contract mismatch: expected {contract}, got {values}"
+                f"Model contract mismatch: expected {(dtype, shape, exponent)}, "
+                f"got {values} with exponents {actual_exponents}"
             )
     for index in range(graph.NodeLength()):
         node = graph.Node(index)

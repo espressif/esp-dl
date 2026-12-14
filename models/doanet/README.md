@@ -32,7 +32,7 @@ if (model.is_ready()) {
 }
 ```
 
-`run()` accepts 1536 samples per channel per call, stored as `[mic0, mic1, mic2, mic3]` contiguous channel-planar INT16 samples. It returns `std::nullopt` when the model is unavailable. `reset()` clears the streaming state when starting a new independent recording.
+`run()` accepts 1536 samples per channel per call, stored as `[mic0, mic1, mic2, mic3]` contiguous channel-planar INT16 samples. It returns `std::nullopt` when the model is unavailable or STFT generation fails. `reset()` clears the streaming state when starting a new independent recording.
 
 ## Private operators
 
@@ -41,5 +41,7 @@ if (model.is_ready()) {
 Applications that require only `esp-dl` do not compile or link this model-private operator. It is not part of the core operator registry. The production graph does not require the fused operator, but it is available for compatible DOAnet exports. The supported-target ESP-DL API test build includes `test/test_channel_aggregation.cpp`; other targets do not depend on this component.
 
 `DOANET_EMBED_MODEL` defaults to `ON`. The core test application sets it to `OFF` to build only the private operator registration and test headers, without the streaming API implementation or a duplicate model package in every operator-test firmware. Normal applications keep the default full model component.
+
+`DOANET_OFFLINE_EVAL` and `DOANET_RUN_OFFLINE_TEST` default to `OFF`. Enabling either option selects `doanet_int16_no_stft_offline.espdl` in the target model directory; generate that diagnostic model with `examples/doanet/quantize/quantize.py` first. The default firmware packages only the production streaming model.
 
 See `examples/doanet` for a PCM replay and CPU/memory measurement example, and `examples/doanet/RESULTS.md` for measured accuracy, CPU duty and model memory. The example does not validate a board-specific microphone interface.

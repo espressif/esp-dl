@@ -444,11 +444,6 @@ public:
     virtual void print();
 
     /**
-     * @brief Zero temporary variable arenas without resetting stateful modules.
-     */
-    virtual void zero_variable_arena();
-
-    /**
      * @brief Reset the model.
      *        This function resets the model context and all modules, but does not reload the model or rebuild the
      * execution plan.

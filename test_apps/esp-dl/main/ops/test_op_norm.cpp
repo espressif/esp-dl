@@ -290,3 +290,22 @@ TEST_CASE("Test Softmax int16 exp table cutoff", "[op][norm][softmax]")
     TEST_ASSERT_TRUE(output[0] == 1.f);
     TEST_ASSERT_TRUE(output[1] == 0.f);
 }
+
+TEST_CASE("Test Softmax float exp LUT boundaries", "[op][norm][softmax]")
+{
+    module::Softmax softmax("softmax_f32", -1, MODULE_NON_INPLACE, QUANT_TYPE_FLOAT32);
+    const float positive_values[] = {1.0f / 256.0f, 1.0f};
+    for (float value : positive_values) {
+        TEST_ASSERT_EQUAL_FLOAT(expf(value), softmax.exp_float_lut(value));
+    }
+    TEST_ASSERT_TRUE(std::isnan(softmax.exp_float_lut(NAN)));
+
+    const float negative_values[] = {0.0f, -1.0f / 256.0f, -1.0f, -15.5f};
+    for (float value : negative_values) {
+        const float expected = expf(value);
+        const float actual = softmax.exp_float_lut(value);
+        TEST_ASSERT_TRUE(fabsf(actual - expected) <= 5e-5f * expected);
+    }
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, softmax.exp_float_lut(-16.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, softmax.exp_float_lut(-17.0f));
+}

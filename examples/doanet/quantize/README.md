@@ -8,7 +8,7 @@ This directory exports the released GI-DOAEnet PM checkpoint into the production
 - ESP-DL 3.3.15 or newer; at least 3.3.1 is required.
 - PyTorch, ONNX Runtime, NumPy, pandas and soundfile.
 
-The current Python environment is `/home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python`.
+Use Python 3 with the dependencies below. `DOANET_GI_ROOT` selects the GI-DOAEnet source tree, `DOANET_CALIBRATION_DATASET` selects the calibration dataset, and `DOANET_CMU_DIR` selects the optional four-channel CMU evaluation directory. CLI options `--checkpoint`, `--dataset` and `--cmu-dir` can override these locations.
 
 Calibration and evaluation use disjoint whole recordings, stratified by scene, SNR and noise type. The first 46 CNN receptive-field frames are excluded only from the documented offline evaluation metric. Hardware DOA results must state their own chunk/window and VAD policy rather than reusing this metric.
 
@@ -17,14 +17,16 @@ Calibration and evaluation use disjoint whole recordings, stratified by scene, S
 Run from this directory:
 
 ```bash
-PY=/home/shenxiaozheng/anaconda3/envs/esp-ppq/bin/python
+PY=python3
+export DOANET_GI_ROOT=/path/to/GI-DOAEnet
+export DOANET_CALIBRATION_DATASET=/path/to/calibration_dataset
+export DOANET_CMU_DIR=/path/to/four_channel_cmu
 for target in esp32p4 esp32s31 esp32s3; do
   DOANET_STOP_AFTER=no_stft $PY quantize.py \
     --target "$target" --variant ideal --samples 64000 \
     --chunk-samples 1536 --calib-steps 32 --streaming \
     --feature-input --quant-type w16a16
 done
-$PY generate_assets.py
 ```
 
 Each command independently exports `models/doanet/models/<target>/doanet_int16_no_stft_streaming_mf1536.espdl`. Do not copy a P4 binary to another target.
@@ -37,7 +39,7 @@ The streaming graph has:
 - Causal padding with the zero-valued SSMB Pad nodes removed.
 - Mixed INT16 computation with FP32-sensitive operations.
 
-`Model::zero_variable_arena()` clears only temporary tensors between calls. MPE is restored afterwards; GRU and convolution histories are not reset. `StreamingCache` handles history independently for every leading dimension of its frame axis.
+MPE and STFT inputs are fully written before each inference; GRU and convolution histories remain in their modules. `StreamingCache` handles history independently for every leading dimension of its frame axis.
 
 `DOANET_DOA_OFFSET_DEG` is an application calibration setting, not a universal property of the model. Use 0 for raw model-frame azimuth until the physical array is calibrated.
 
@@ -66,7 +68,7 @@ $PY compare_sparse_baseline.py --candidate-prefix cmu_sparse6_int16 --infer-inte
 
 Only actual sparse outputs are scored, using identical chunk indices for the baseline. Full audio duration is used for CPU duty. See `../README.md` for target-specific build commands and `../OPTIMIZATION.md` for rejected experimental configurations.
 
-The original GI-DOAEnet source is expected at `../../../../third_party/GI-DOAEnet`, with `pretrained/GI_DOAEnet_PM.tar`. Calibration paths and the optional CMU evaluation dataset are configured in `calibration.py`, `generate_assets.py` and `run_cmu_batch.py`; these external datasets are not included in the example.
+Set `DOANET_GI_ROOT` to the original GI-DOAEnet source containing `pretrained/GI_DOAEnet_PM.tar`, or pass `--checkpoint` to the export tools. Calibration and CMU evaluation datasets are external inputs selected with `DOANET_CALIBRATION_DATASET` and `DOANET_CMU_DIR`; they are not included in the example. The checked-in synthetic example asset can be regenerated without either dataset.
 
 ## Model contract check
 
@@ -84,15 +86,15 @@ The runner uses per-build-directory SDK configurations, so different targets can
 
 | Target | `IDF_EXPORT` | `BUILD_DIR` | Example `PORT` |
 |---|---|---|---|
-| ESP32-P4 | `/home/shenxiaozheng/esp/idf_v61/export.sh` | `build_p4` | `/dev/ttyACM0` |
-| ESP32-S31 | `/home/shenxiaozheng/esp/idf_s31/export.sh` | `build_s31` | `/dev/ttyUSB0` |
-| ESP32-S3 | `/home/shenxiaozheng/esp/idf_v61/export.sh` | `build_s3` | `/dev/ttyUSB1` |
+| ESP32-P4 | `${IDF_PATH}/export.sh` | `build_p4` | `/dev/ttyACM0` |
+| ESP32-S31 | `${IDF_PATH}/export.sh` | `build_s31` | `/dev/ttyUSB0` |
+| ESP32-S3 | `${IDF_PATH}/export.sh` | `build_s3` | `/dev/ttyUSB1` |
 
 First generate the **same-model, full-rate** baseline on P4. The older `cmu_causal_continuous` prefix uses the internal-STFT model and must not be used as the final no-STFT baseline.
 
 ```bash
 TARGET=esp32p4
-IDF_EXPORT=/home/shenxiaozheng/esp/idf_v61/export.sh
+IDF_EXPORT=${IDF_PATH}/export.sh
 BUILD_DIR=build_p4
 PORT=/dev/ttyACM0
 PREFIX=cmu_no_stft_continuous

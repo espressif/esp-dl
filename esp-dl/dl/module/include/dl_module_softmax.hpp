@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dl_base_attention.hpp"
 #include "dl_module_base.hpp"
 
 namespace dl {
@@ -40,37 +41,15 @@ private:
     int m_exp16_hi_len = 0;
     int m_exp16_exponent = INT32_MIN;
     int m_exp8_exponent = INT32_MIN;
-    static constexpr int FLOAT_EXP_STEPS_PER_UNIT = 256;
-    static constexpr int FLOAT_EXP_UNITS = 16;
-    static constexpr int FLOAT_EXP_TABLE_SIZE = FLOAT_EXP_STEPS_PER_UNIT * FLOAT_EXP_UNITS + 1;
-    float *m_exp_float = nullptr;
-
-    void build_exp_float_lut()
-    {
-        if (m_exp_float != nullptr) {
-            return;
-        }
-        m_exp_float = (float *)tool::malloc_aligned(FLOAT_EXP_TABLE_SIZE * sizeof(float), MALLOC_CAP_DEFAULT);
-        if (m_exp_float == nullptr) {
-            return;
-        }
-        for (int index = 0; index < FLOAT_EXP_TABLE_SIZE; ++index) {
-            m_exp_float[index] = expf(-static_cast<float>(index) / FLOAT_EXP_STEPS_PER_UNIT);
-        }
-    }
-
     inline float exp_float(float value) const
     {
-        if (m_exp_float == nullptr) {
+        if (!(value <= 0.0f)) {
             return expf(value);
         }
-        if (value <= -FLOAT_EXP_UNITS) {
+        if (value <= -16.0f) {
             return 0.0f;
         }
-        const float position = -value * FLOAT_EXP_STEPS_PER_UNIT;
-        const int index = static_cast<int>(position);
-        const float fraction = position - index;
-        return m_exp_float[index] + fraction * (m_exp_float[index + 1] - m_exp_float[index]);
+        return base::attention_exp_neg_lut_lookup(value);
     }
 
     void build_exp16_lut(int exponent)
@@ -154,11 +133,7 @@ private:
     }
 
 public:
-    float exp_float_lut(float value)
-    {
-        build_exp_float_lut();
-        return exp_float(value);
-    }
+    float exp_float_lut(float value) { return exp_float(value); }
 
     /**
      * @brief Construct a new Softmax object.
@@ -189,9 +164,6 @@ public:
         }
         if (m_exp16_hi != nullptr) {
             free(m_exp16_hi);
-        }
-        if (m_exp_float != nullptr) {
-            free(m_exp_float);
         }
     }
 
@@ -232,7 +204,6 @@ public:
             output_element[0] = 1.0f;
             return;
         }
-        build_exp_float_lut();
         int positive_axis = axis < 0 ? dims + axis : axis;
         int len = shape[positive_axis]; // the size of positive_axis
 

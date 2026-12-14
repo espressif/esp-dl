@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import pathlib
 
 import numpy as np
@@ -161,8 +162,6 @@ def prepare_causal_streaming_graph(
     if fuse_aggregation:
         fuse_channel_aggregations(graph)
     stream_frames = model_frame_count(chunk_samples, stft_hop, feature_pool)
-    import os
-
     if os.environ.get("DOANET_DUMP_GRAPH") == "1":
         lines = [
             f"{op.name} {op.type} inputs={[(v.name, v.shape) for v in op.inputs]} "
@@ -256,12 +255,12 @@ def summarize(rows):
     return result
 
 
-def evaluate_cmu_chunks(model, graph, mpe, chunk_samples):
+def evaluate_cmu_chunks(model, graph, mpe, chunk_samples, source_dir):
     import soundfile as sf
 
-    source = pathlib.Path(
-        "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/data_4mic_r5cm_quite"
-    )
+    if not source_dir:
+        raise ValueError("Provide --cmu-dir or set DOANET_CMU_DIR")
+    source = pathlib.Path(source_dir)
     executor = TorchExecutor(graph=graph, device="cpu")
     rows = []
     with torch.no_grad():
@@ -317,31 +316,39 @@ def main():
     parser.add_argument("--fuse-aggregation", action="store_true")
     parser.add_argument("--full-quant", action="store_true")
     parser.add_argument("--per-tensor", action="store_true")
+    parser.add_argument("--checkpoint", type=pathlib.Path)
+    parser.add_argument(
+        "--dataset",
+        type=pathlib.Path,
+        default=os.environ.get("DOANET_CALIBRATION_DATASET"),
+    )
+    parser.add_argument(
+        "--cmu-dir",
+        type=pathlib.Path,
+        default=os.environ.get("DOANET_CMU_DIR"),
+    )
     args = parser.parse_args()
 
     if args.per_tensor:
         use_per_tensor_weights()
-    import os
-
     if os.environ.get("DOANET_DISABLE_TRANSPOSE_FUSE") == "1":
         from esp_ppq.parser.espdl.layout_patterns import FuseTransposePattern
 
         FuseTransposePattern.export = lambda self, op, graph, **kwargs: op
-    original, model = load_models()
+    original, model = load_models(args.checkpoint)
     loader, eval_dataset, steps = make_loader(
         original,
         args.variant,
         args.samples,
         args.calib_steps,
         feature_input=args.feature_input,
+        dataset=args.dataset,
     )
     if steps < 8:
         raise ValueError("At least eight calibration clips are required")
     output_dir = MODEL_ROOT / args.target
     output_dir.mkdir(parents=True, exist_ok=True)
     first_audio, first_mpe = eval_dataset[0]
-    import os
-
     stop_after = os.environ.get("DOANET_STOP_AFTER", "ssmb")
     input_shape = [[1, 4, args.samples], [1, 4, 128]]
     inputs = [first_audio.unsqueeze(0), first_mpe.unsqueeze(0)]
@@ -469,8 +476,6 @@ def main():
         prefix += "_sigmoid_fp32"
     if args.quant_type == "none":
         prefix = "fp32"
-    import os
-
     stop_after = os.environ.get("DOANET_STOP_AFTER", "ssmb")
     if stop_after != "ssmb":
         prefix += f"_{stop_after}"
@@ -557,7 +562,11 @@ def main():
         )
         if os.environ.get("DOANET_EVAL_CMU") == "1":
             evaluate_cmu_chunks(
-                model, stateless_graph, first_mpe.unsqueeze(0), args.chunk_samples
+                model,
+                stateless_graph,
+                first_mpe.unsqueeze(0),
+                args.chunk_samples,
+                args.cmu_dir,
             )
         values_for_test = None
         if os.environ.get("DOANET_STATELESS_TEST") == "1":
@@ -595,9 +604,10 @@ def main():
                 import soundfile as sf
 
                 angle = int(os.environ["DOANET_TEST_CMU_ANGLE"])
-                cmu_path = pathlib.Path(
-                    "/home/shenxiaozheng/dataset/array_4mic_r5cm_20260814/data_4mic_r5cm_quite/"
-                    f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav"
+                if not args.cmu_dir:
+                    raise ValueError("Provide --cmu-dir or set DOANET_CMU_DIR")
+                cmu_path = (
+                    args.cmu_dir / f"cmu_arctic_us_aew_a0001_angle_{angle:03d}deg.wav"
                 )
                 cmu_audio, sample_rate = sf.read(
                     cmu_path, dtype="float32", always_2d=True
