@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #ifndef DOANET_OUTPUT_TIME_MAJOR
 #define DOANET_OUTPUT_TIME_MAJOR 0
@@ -95,8 +96,6 @@ GiDoaStream::GiDoaStream(dl::Model *model) : model_(model)
              dl::vector_to_string(output_->axis_offset).c_str());
 
     fill_mpe(mpe_input_);
-    latencies_.reserve(1024);
-    frontend_latencies_.reserve(1024);
 }
 
 std::optional<DoaResult> GiDoaStream::run_chunk(const int16_t *channel_planar)
@@ -141,7 +140,6 @@ std::optional<DoaResult> GiDoaStream::run_chunk(const int16_t *channel_planar)
     }
 #endif
     const int64_t frontend_latency = esp_timer_get_time() - frontend_start;
-    frontend_latencies_.push_back(frontend_latency);
 
 #ifndef DOANET_RUNTIME_MODE
 #define DOANET_RUNTIME_MODE dl::RUNTIME_MODE_AUTO
@@ -149,7 +147,7 @@ std::optional<DoaResult> GiDoaStream::run_chunk(const int16_t *channel_planar)
     const int64_t start = esp_timer_get_time();
     model_->run(DOANET_RUNTIME_MODE);
     const int64_t latency = esp_timer_get_time() - start;
-    latencies_.push_back(latency);
+    record_latency(frontend_latency, latency);
 
     if (output_->get_dtype() == dl::DATA_TYPE_INT8) {
         return read_doa<int8_t>(output_, latency, frontend_latency);
@@ -162,6 +160,20 @@ void GiDoaStream::reset()
     model_->reset();
     latencies_.clear();
     frontend_latencies_.clear();
+    latency_sum_ = 0;
+    frontend_sum_ = 0;
+}
+
+void GiDoaStream::record_latency(int64_t frontend_latency, int64_t latency)
+{
+    frontend_latencies_.push_back(frontend_latency);
+    latencies_.push_back(latency);
+    frontend_sum_ += frontend_latency;
+    latency_sum_ += latency;
+    if (latencies_.size() > kMaxLatencySamples) {
+        frontend_latencies_.pop_front();
+        latencies_.pop_front();
+    }
 }
 
 void GiDoaStream::print_profile() const
@@ -189,7 +201,7 @@ void GiDoaStream::print_latency_report() const
     if (latencies_.empty()) {
         return;
     }
-    std::vector<int64_t> sorted = latencies_;
+    std::vector<int64_t> sorted(latencies_.begin(), latencies_.end());
     int64_t model_total = 0;
     int64_t frontend_total = 0;
     for (size_t index = 0; index < sorted.size(); ++index) {
@@ -220,14 +232,7 @@ void GiDoaStream::print_latency_report() const
 
 int64_t GiDoaStream::total_latency_us() const
 {
-    int64_t total = 0;
-    for (const int64_t value : latencies_) {
-        total += value;
-    }
-    for (const int64_t value : frontend_latencies_) {
-        total += value;
-    }
-    return total;
+    return latency_sum_ + frontend_sum_;
 }
 
 } // namespace doanet

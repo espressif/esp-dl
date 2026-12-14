@@ -71,10 +71,8 @@ if (DOANET_OFFLINE_EVAL OR DOANET_RUN_OFFLINE_TEST)
     list(APPEND model_files ${models_dir}/${DOANET_OFFLINE_MODEL_NAME})
 endif()
 list(REMOVE_DUPLICATES model_files)
-set(selected_names)
 foreach(model_file IN LISTS model_files)
     get_filename_component(model_name ${model_file} NAME)
-    list(APPEND selected_names ${model_name})
     if (NOT EXISTS ${model_file})
         if (model_name STREQUAL DOANET_OFFLINE_MODEL_NAME)
             message(FATAL_ERROR
@@ -84,23 +82,13 @@ foreach(model_file IN LISTS model_files)
         message(FATAL_ERROR "DOAnet model not found: ${model_file}")
     endif()
 endforeach()
-file(MAKE_DIRECTORY ${BUILD_DIR}/espdl_models ${BUILD_DIR}/doanet_selected_models)
-file(GLOB previous_models ${BUILD_DIR}/doanet_selected_models/*.espdl)
-foreach(previous_model IN LISTS previous_models)
-    get_filename_component(previous_name ${previous_model} NAME)
-    if (NOT previous_name IN_LIST selected_names)
-        file(REMOVE ${previous_model})
-    endif()
-endforeach()
-file(COPY ${model_files} DESTINATION ${BUILD_DIR}/doanet_selected_models)
-set(selection_manifest ${BUILD_DIR}/doanet_selected_models/selection.txt)
-file(GENERATE OUTPUT ${selection_manifest} CONTENT "${model_files}\n")
+file(MAKE_DIRECTORY ${BUILD_DIR}/espdl_models)
 add_custom_command(
     OUTPUT ${packed_model}
     COMMENT "Pack DOAnet model"
     COMMAND python ${espdl_dir}/fbs_loader/pack_espdl_models.py
-            --model_path ${BUILD_DIR}/doanet_selected_models --out_file ${packed_model}
-    DEPENDS ${model_files} ${selection_manifest}
+            --model_path ${model_files} --out_file ${packed_model}
+    DEPENDS ${model_files}
     VERBATIM
 )
 target_add_aligned_binary_data(${COMPONENT_LIB} ${packed_model} BINARY)

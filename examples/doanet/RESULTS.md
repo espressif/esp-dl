@@ -396,3 +396,9 @@ The P4 interval-6 batch used the same 12 audio hashes and chunk indices 5, 11, 1
 | Mean end-to-end audio duty | 18.139% | 18.112% |
 
 The corrected frame alignment was checked against the full four-second FP32 model at all 72 output frames. Stream-versus-reference MAE is **2.458°**, 97.22% of bins are within 5°, and stream-versus-label hit rates remain 100% at ±10° and ±20°. The sparse-index formula, small-sample P95/P99 indices and a serial stop marker split across two reads were also exercised successfully.
+
+### Follow-up review fixes
+
+- Incremental packaging now reads the source model files directly. Replacing the P4 source model produced a byte-identical package to an independent pack of the replacement; restoring it reproduced the original package byte-for-byte. P4, S31 and S3 example builds passed after this change.
+- Latency history is bounded to the most recent 1024 calls, with cumulative totals preserved until reset. The S3 device test recorded 5000 samples, checked the retained boundaries and totals, and passed with **13/13 `[api]` and 21/21 `[op]` tests**.
+- The final S3 default-asset replay produced azimuths 6°, 4°, 4° and 3°, all within ±10° of the 2° label. `Chunks=4` was reported correctly, with no inference failure, watchdog reset or crash.

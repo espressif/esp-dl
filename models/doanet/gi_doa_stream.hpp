@@ -5,10 +5,11 @@
 #include "doanet.hpp"
 #include "stft_feature.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
-#include <vector>
 
 namespace doanet {
 
@@ -27,13 +28,19 @@ public:
     int64_t total_latency_us() const;
 
 private:
+    static constexpr size_t kMaxLatencySamples = 1024;
+
+    void record_latency(int64_t frontend_latency, int64_t latency);
+
     dl::Model *model_;
     dl::TensorBase *audio_input_;
     dl::TensorBase *mpe_input_;
     dl::TensorBase *output_;
     std::map<std::string, dl::TensorBase *> inputs_;
-    std::vector<int64_t> latencies_;
-    std::vector<int64_t> frontend_latencies_;
+    std::deque<int64_t> latencies_;
+    std::deque<int64_t> frontend_latencies_;
+    int64_t latency_sum_ = 0;
+    int64_t frontend_sum_ = 0;
 #if DOANET_FEATURE_INPUT
     StftFeature stft_;
 #endif
