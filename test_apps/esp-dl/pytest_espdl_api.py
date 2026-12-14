@@ -17,3 +17,10 @@ def test_model_common(dut: Dut) -> None:
     dut.expect_exact("Press ENTER to see the list of tests.")
     dut.write("[api]")
     dut.expect_unity_test_output(timeout=1000)
+    api_count = len(dut.testsuite.testcases)
+    dut.expect_exact("Enter next test, or 'enter' to see menu")
+    dut.write("[op]")
+    dut.expect_unity_test_output(timeout=1000)
+    assert (
+        len(dut.testsuite.testcases) > api_count
+    ), "Expected at least one [op] Unity test case to run"

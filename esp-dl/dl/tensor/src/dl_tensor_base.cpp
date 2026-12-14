@@ -47,39 +47,6 @@ template float dequantize<int16_t, float>(int16_t input, float scale);
 template double dequantize<int8_t, double>(int8_t input, float scale);
 template double dequantize<int16_t, double>(int16_t input, float scale);
 
-size_t dtype_sizeof(dtype_t dtype)
-{
-    switch (dtype) {
-    case DATA_TYPE_FLOAT:
-        return sizeof(float);
-    case DATA_TYPE_INT8:
-        return sizeof(int8_t);
-    case DATA_TYPE_UINT8:
-        return sizeof(uint8_t);
-    case DATA_TYPE_INT16:
-        return sizeof(int16_t);
-    case DATA_TYPE_UINT16:
-        return sizeof(uint16_t);
-    case DATA_TYPE_INT32:
-        return sizeof(int32_t);
-    case DATA_TYPE_UINT32:
-        return sizeof(uint32_t);
-    case DATA_TYPE_INT64:
-        return sizeof(int64_t);
-    case DATA_TYPE_UINT64:
-        return sizeof(uint64_t);
-    case DATA_TYPE_BOOL:
-        return sizeof(bool);
-    case DATA_TYPE_DOUBLE:
-        return sizeof(double);
-    case DATA_TYPE_FLOAT16:
-        return 2;
-    default:
-        return 1;
-    }
-    return 1;
-}
-
 const char *dtype_to_string(dtype_t dtype)
 {
     switch (dtype) {
@@ -1083,7 +1050,8 @@ TensorBase *TensorBase::transpose(TensorBase *input, std::vector<int> perm)
 
     if (this->dtype == DATA_TYPE_INT8) {
         transpose<int8_t>((int8_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
-    } else if (this->dtype == DATA_TYPE_UINT8) {
+    } else if (this->dtype == DATA_TYPE_UINT8 || this->dtype == DATA_TYPE_BOOL) {
+        static_assert(sizeof(bool) == sizeof(uint8_t), "TensorBase::transpose assumes 1-byte bool");
         transpose<uint8_t>((uint8_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
     } else if (this->dtype == DATA_TYPE_INT16) {
         transpose<int16_t>((int16_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
@@ -1091,10 +1059,12 @@ TensorBase *TensorBase::transpose(TensorBase *input, std::vector<int> perm)
         transpose<int32_t>((int32_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
     } else if (this->dtype == DATA_TYPE_UINT16) {
         transpose<uint16_t>((uint16_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
-    } else if (this->dtype == DATA_TYPE_INT32) {
+    } else if (this->dtype == DATA_TYPE_UINT32) {
         transpose<uint32_t>((uint32_t *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
     } else if (this->dtype == DATA_TYPE_FLOAT) {
         transpose<float>((float *)input->get_element_ptr(), input->shape, input->axis_offset, perm);
+    } else {
+        ESP_LOGE("TensorBase", "Unsupported dtype %s in transpose.", dtype_to_string(this->dtype));
     }
 
     return this;

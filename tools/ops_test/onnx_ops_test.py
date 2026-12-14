@@ -1294,3 +1294,54 @@ def INVERSE_SIGMOID_TEST(config) -> ModelProto:
         print(f"ONNX checker warning (expected for custom InverseSigmoid): {e}")
 
     return model_def
+
+
+def _variadic_elemwise_test(op_type: str, config) -> ModelProto:
+    input_shape = config["input_shape"]
+    export_name_prefix = config.get(
+        "export_name_prefix", f"onnx-model-{op_type.lower()}"
+    )
+
+    if isinstance(input_shape[0], list):
+        input_shapes = [list(s) for s in input_shape]
+    else:
+        input_shapes = [list(input_shape)]
+
+    input_tensors = [
+        helper.make_tensor_value_info(f"input{i}", TensorProto.FLOAT, s)
+        for i, s in enumerate(input_shapes)
+    ]
+    input_names = [f"input{i}" for i in range(len(input_shapes))]
+    output_shape = (
+        list(np.broadcast_shapes(*input_shapes))
+        if len(input_shapes) > 1
+        else list(input_shapes[0])
+    )
+    output_tensor = helper.make_tensor_value_info(
+        "output", TensorProto.FLOAT, output_shape
+    )
+
+    node = helper.make_node(op_type, inputs=input_names, outputs=["output"])
+    graph_def = helper.make_graph(
+        [node],
+        f"{op_type.lower()}_model",
+        input_tensors,
+        [output_tensor],
+    )
+
+    opset = OperatorSetIdProto()
+    opset.domain = ""
+    opset.version = 13
+    model_def = helper.make_model(
+        graph_def, opset_imports=[opset], producer_name=export_name_prefix
+    )
+    onnx.checker.check_model(model_def)
+    return model_def
+
+
+def MIN_TEST(config) -> ModelProto:
+    return _variadic_elemwise_test("Min", config)
+
+
+def MAX_TEST(config) -> ModelProto:
+    return _variadic_elemwise_test("Max", config)

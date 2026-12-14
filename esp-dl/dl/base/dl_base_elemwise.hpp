@@ -1,80 +1,286 @@
-
 #pragma once
 
-#include <assert.h>
-#include <stdint.h>
-#include <vector>
-
-#include "dl_base.hpp"
-#include "dl_define.hpp"
 #include "dl_tensor_base.hpp"
+#include <cstddef>
+#include <cstdint>
 
 namespace dl {
 namespace base {
 
-// For element wise: Add, Sub, Mul etc, currently support from 1D to 4D
-// Note: d0 is the last dimension of the input/output tensor. This will facilitate support for higher dimensions in the
-// future.
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-struct elemwiseArgsType {
-    in_feature_t *input0_element;  /*!< 0 */
-    in_feature_t *input1_element;  /*!< 1 */
-    out_feature_t *output_element; /*!< 2 */
+/* ==========================================================================
+ * Shared Elementwise Contracts (single source of truth for Base & Module)
+ * ========================================================================== */
 
-    int input0_d0;        /*!< 3 */
-    int input0_d1_stride; /*!< 4 */
-    int input0_d2_stride; /*!< 5 */
-    int input0_d3_stride; /*!< 6 */
-                          //
-    int input1_d0;        /*!< 7 */
-    int input1_d1_stride; /*!< 8 */
-    int input1_d2_stride; /*!< 9 */
-    int input1_d3_stride; /*!< 10 */
-                          //
-    int output_d0;        /*!< 11 */
-    int output_d1;        /*!< 12 */
-    int output_d2;        /*!< 13 */
-    int output_d3;        /*!< 14 */
-                          //
-    int dims;             /*!< 15 */
-    int c_div_x_1;        /*!< 16 */
-    int c_div_2x_1;       /*!< 17 */
-    int c_left_x_1;       /*!< 18 */
-    int c_remainder;      /*!< 19 */
-
-    int mul_shift;        /*!< 20 */
-    float input0_scale;   /*!< 21 */
-    float input1_scale;   /*!< 22 */
-    float output_rescale; /*!< 23 */
-    in_feature_t *table;  /*!< 24 */
-
-    int compare_mask; /*!< 25 */
+enum class ElemwiseOpKind : uint8_t {
+    Numeric = 0,
+    Compare = 1,
+    Logical = 2,
 };
 
-// Get element-wise operation args
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-std::vector<elemwiseArgsType<in_feature_t, out_feature_t>> get_elemwise_operation_args(
-    TensorBase *output, TensorBase *input0, TensorBase *input1, const runtime_mode_t runtime_mode = RUNTIME_MODE_AUTO);
+class ElemwiseContract {
+public:
+    static constexpr bool is_numeric_dtype(dtype_t dt)
+    {
+        return dt == DATA_TYPE_INT8 || dt == DATA_TYPE_INT16 || dt == DATA_TYPE_FLOAT;
+    }
 
-// 4D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-void elemwise_loop_4d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func);
+    static constexpr bool expected_dtypes(ElemwiseOpKind kind,
+                                          quant_type_t qt,
+                                          dtype_t *in_dtype_out,
+                                          dtype_t *out_dtype_out)
+    {
+        dtype_t in_dt = DATA_TYPE_UNDEFINED;
+        if (kind == ElemwiseOpKind::Logical) {
+            in_dt = DATA_TYPE_BOOL;
+        } else {
+            switch (qt) {
+            case QUANT_TYPE_SYMM_8BIT:
+                in_dt = DATA_TYPE_INT8;
+                break;
+            case QUANT_TYPE_SYMM_16BIT:
+                in_dt = DATA_TYPE_INT16;
+                break;
+            case QUANT_TYPE_FLOAT32:
+                in_dt = DATA_TYPE_FLOAT;
+                break;
+            default:
+                return false;
+            }
+        }
+        if (in_dtype_out) {
+            *in_dtype_out = in_dt;
+        }
+        if (out_dtype_out) {
+            *out_dtype_out = (kind == ElemwiseOpKind::Numeric) ? in_dt : DATA_TYPE_BOOL;
+        }
+        return true;
+    }
 
-// 3D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-void elemwise_loop_3d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func);
+    static bool check_same_quant_exponent(const char *op_name,
+                                          const TensorBase *const *inputs,
+                                          size_t num_inputs,
+                                          const TensorBase *output);
+};
 
-// 2D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-void elemwise_loop_2d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func);
+/* ==========================================================================
+ * Per-Operator Base Executors (16 classes aligned 1-to-1 with dl::module::*)
+ *
+ * Each operator dispatches purely by TensorBase::dtype and references only its
+ * own *_select_kernel so --gc-sections automatically strips unused operators
+ * and kernels even without spec strip.
+ * ========================================================================== */
 
-// 1D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t = in_feature_t>
-void elemwise_loop_1d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func);
+// --- Numeric Arithmetic & Min/Max (in0 == in1 == out in {INT8, INT16, FLOAT}) ---
+
+class Add {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Add"; }
+};
+
+class Sub {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Sub"; }
+};
+
+class Mul {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Mul"; }
+};
+
+class Div {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    Div() = default;
+    ~Div();
+
+    Div(const Div &) = delete;
+    Div &operator=(const Div &) = delete;
+
+    Div(Div &&other) noexcept;
+    Div &operator=(Div &&other) noexcept;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Div"; }
+    void reset_cache() noexcept;
+
+private:
+    mutable int8_t *m_lut_data = nullptr;
+    mutable uint32_t m_lut_key = 0;
+};
+
+class Pow {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Pow"; }
+};
+
+class Mod {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Mod"; }
+};
+
+class Min {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = true;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Min"; }
+};
+
+class Max {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Numeric;
+    static constexpr bool kIsVariadic = true;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Max"; }
+};
+
+// --- Numeric Comparisons (in0 == in1 in {INT8, INT16, FLOAT}, out == DATA_TYPE_BOOL) ---
+
+class Equal {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Compare;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Equal"; }
+};
+
+class Greater {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Compare;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Greater"; }
+};
+
+class GreaterOrEqual {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Compare;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "GreaterOrEqual"; }
+};
+
+class Less {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Compare;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Less"; }
+};
+
+class LessOrEqual {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Compare;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "LessOrEqual"; }
+};
+
+// --- Boolean Logical (in0 == in1 == out == DATA_TYPE_BOOL) ---
+
+class And {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Logical;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "And"; }
+};
+
+class Or {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Logical;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Or"; }
+};
+
+class Xor {
+public:
+    static constexpr ElemwiseOpKind kOpKind = ElemwiseOpKind::Logical;
+    static constexpr bool kIsVariadic = false;
+
+    void operator()(TensorBase *input0,
+                    TensorBase *input1,
+                    TensorBase *output,
+                    runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "Xor"; }
+};
 
 } // namespace base
 } // namespace dl

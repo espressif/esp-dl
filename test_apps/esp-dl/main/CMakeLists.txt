@@ -1,6 +1,14 @@
 set(srcs app_main.cpp
          test_dl_model.cpp
-         test_dl_api.cpp)
+         test_dl_api.cpp
+         test_dl_tool.cpp
+         ops/test_op_attention.cpp
+         ops/test_op_conv.cpp
+         ops/test_op_elemwise.cpp
+         ops/test_op_inverse_sigmoid.cpp
+         ops/test_op_norm.cpp
+         ops/test_op_rotary_embedding.cpp
+         ops/test_op_topk.cpp)
 
 set(requires    unity
                 esp-dl
@@ -55,4 +63,8 @@ else()
                 "Please add a line(Name=model, Size>recommended size in log) to the partition file.")
 endif()
 
-component_compile_options(-Wno-error=format=-Wno-format)
+# Align optimization level (-O3) with esp-dl so header-only modules instantiated in
+# test_apps/main (linked WHOLE_ARCHIVE before libesp-dl.a) do not override -O3 weak
+# symbols with -Og. Intentionally omit esp-dl's -ffast-math so test reference
+# computations keep IEEE-754 floating-point semantics.
+component_compile_options(-O3 -Wno-error=format=-Wno-format)

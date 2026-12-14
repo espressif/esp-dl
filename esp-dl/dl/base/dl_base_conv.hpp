@@ -21,14 +21,12 @@ public:
          std::vector<int> pads = {0, 0, 0, 0},
          std::vector<int> dilations = {1, 1},
          std::vector<int> strides = {1, 1},
-         int group = 1,
-         quant_type_t quant_type = QUANT_TYPE_NONE) :
+         int group = 1) :
         m_pads(std::move(pads)),
         m_dilations(std::move(dilations)),
         m_strides(std::move(strides)),
         m_group(group),
-        m_activation(activation),
-        m_quant_type(quant_type)
+        m_activation(activation)
     {
     }
 
@@ -45,7 +43,6 @@ public:
     const std::vector<int> &strides() const { return m_strides; }
     int group() const { return m_group; }
     activation_type_t activation() const { return m_activation; }
-    quant_type_t quant_type() const { return m_quant_type; }
 
 private:
     struct MacShiftOwner;
@@ -58,7 +55,7 @@ private:
                    TensorBase *output) const;
 
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static int split_args(ConvArgs args[2], runtime_mode_t mode);
+    static bool try_dispatch_dual_core(dual_core_task_t fn, const ConvArgs &args, runtime_mode_t mode);
 #endif
 
     std::vector<int> m_pads;
@@ -66,7 +63,6 @@ private:
     std::vector<int> m_strides;
     int m_group;
     activation_type_t m_activation;
-    quant_type_t m_quant_type;
 };
 
 } // namespace base

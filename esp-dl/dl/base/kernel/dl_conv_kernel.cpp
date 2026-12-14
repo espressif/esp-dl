@@ -2692,9 +2692,10 @@ struct dl_conv_sel_row {
 };
 
 static const dl_conv_sel_row dl_conv_sel[] = {
-#include "dl_conv_select.inc"
+#include "select/dl_conv_select.inc"
     {0, nullptr},
 };
+static constexpr size_t dl_conv_sel_len = sizeof(dl_conv_sel) / sizeof(dl_conv_sel[0]) - 1;
 
 // Bitfield layout must stay synchronized with pack_conv_key() in esp-dl/spec/rules/conv.py.
 static inline constexpr uint16_t conv_pack_key(
@@ -2744,8 +2745,12 @@ static inline uint16_t conv_key_from_args(const ConvArgs &args)
 dual_core_task_t conv_select_kernel(const ConvArgs &args)
 {
     const uint16_t key = conv_key_from_args(args);
+    if (dl_conv_sel_len == 0) {
+        ESP_LOGE("Conv", "no Conv kernel for packed key 0x%04x", key);
+        return nullptr;
+    }
     const dl_conv_sel_row *first = dl_conv_sel;
-    const dl_conv_sel_row *last = dl_conv_sel + (sizeof(dl_conv_sel) / sizeof(dl_conv_sel[0]) - 1);
+    const dl_conv_sel_row *last = dl_conv_sel + dl_conv_sel_len;
     const dl_conv_sel_row *it =
         std::lower_bound(first, last, key, [](const dl_conv_sel_row &e, uint16_t k) { return e.key < k; });
     if (it == last || it->key != key || !it->fn) {

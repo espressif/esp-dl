@@ -124,7 +124,9 @@ void matmul<int8_t>(const MatMulArgs<int8_t> &args)
 #endif
     }
 #endif
-    matmul_c(args, simd_n, args.n);
+    if (simd_n < args.n) {
+        matmul_c(args, simd_n, args.n);
+    }
 }
 
 template <>
@@ -155,7 +157,9 @@ void matmul<int16_t>(const MatMulArgs<int16_t> &args)
 #endif
     }
 #endif
-    matmul_c(args, simd_n, args.n);
+    if (simd_n < args.n) {
+        matmul_c(args, simd_n, args.n);
+    }
 }
 
 } // namespace base

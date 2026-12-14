@@ -1,19 +1,34 @@
 import argparse
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import toml
 from tabulate import tabulate
 
+_ESPDL_DIR = Path(__file__).resolve().parents[2] / "esp-dl"
+if str(_ESPDL_DIR) not in sys.path:
+    sys.path.insert(0, str(_ESPDL_DIR))
+
+from spec.rules.elemwise import OP_TYPES as _ELEMWISE_OP_TYPES  # noqa: E402
+
+_ELEMWISE_OPS = frozenset(_ELEMWISE_OP_TYPES)
+
 
 def camel_to_snake(name):
+    if name in _ELEMWISE_OPS:
+        return "elemwise"
     if name == "PRelu":
         return "prelu"
     if name == "MatMul":
         return "matmul"
     if name == "ConvTranspose":
         return "insert_zeros"
+    if name in ("Gelu", "LUT"):
+        return "lut"
+    if name in ("QuantizeLinear", "DequantizeLinear", "RequantizeLinear"):
+        return "requantize_linear"
 
     s1 = re.sub("(.)([A-Z][a-z]+)", r"\1_\2", name)
     return re.sub("([a-z0-9])([A-Z])", r"\1_\2", s1).lower()

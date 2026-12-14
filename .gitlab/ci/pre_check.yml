@@ -12,13 +12,13 @@ check_readme_links:
   script:
     - python ${CI_PROJECT_DIR}/.gitlab/tool/check_readme_links.py
 
-check_conv_split_host:
+check_dual_core_split_host:
   extends:
     - .pre_check_template
-    - .rules:pre_check:conv_split_host
+    - .rules:pre_check:dual_core_split_host
   allow_failure: false
   script:
-    - python ${CI_PROJECT_DIR}/tools/host_test/test_conv_split.py
+    - python ${CI_PROJECT_DIR}/tools/host_test/test_dual_core_split.py
 
 check_strip_select_host:
   extends:

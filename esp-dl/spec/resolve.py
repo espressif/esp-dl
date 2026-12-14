@@ -43,7 +43,6 @@ from spec.registry import (  # noqa: E402
     base_legal_kernels,
     format_compile_req,
     module_base,
-    module_header,
     module_legal_kernels,
 )
 from spec.rules.conv import (  # noqa: E402
@@ -55,12 +54,22 @@ from spec.rules.conv import (  # noqa: E402
     pack_conv_rule,
     select_conv_node_kernels,
 )
+from spec.rules.elemwise import (  # noqa: E402
+    OP_TYPES as ELEMWISE_OP_TYPES,
+    elemwise_legal_kernels,
+    elemwise_rules,
+    elemwise_select_tables,
+    pack_elemwise_key,
+    pack_elemwise_rule,
+    select_elemwise_node_kernels,
+)
 
 __all__ = [
     "ALL_BASES",
     "ALL_MODULES",
     "ALL_TARGETS",
     "CONV_OP_TYPES",
+    "ELEMWISE_OP_TYPES",
     "MODEL_TARGET_GROUPS",
     "SPEC_VERSION",
     "TARGET_GROUPS",
@@ -69,6 +78,9 @@ __all__ = [
     "conv_legal_kernels",
     "conv_rules",
     "conv_select_rows",
+    "elemwise_legal_kernels",
+    "elemwise_rules",
+    "elemwise_select_tables",
     "expand_target_map",
     "extract_espdl_req",
     "extract_espdl_targets",
@@ -76,10 +88,11 @@ __all__ = [
     "format_compile_req",
     "group_compile_targets",
     "module_base",
-    "module_header",
     "module_legal_kernels",
     "pack_conv_key",
     "pack_conv_rule",
+    "pack_elemwise_key",
+    "pack_elemwise_rule",
     "parse_aes_key",
     "parse_espdl_graphs",
     "parse_espdl_metadata",
@@ -88,6 +101,7 @@ __all__ = [
     "parse_target_keys",
     "resolve_to_req",
     "select_conv_node_kernels",
+    "select_elemwise_node_kernels",
     "select_target",
     "spec_version_str",
 ]
@@ -124,6 +138,9 @@ def _extract_single_target_modules(
     sel_target: str,
 ) -> dict[str, dict[str, Any]]:
     conv_row_map = dict(conv_select_rows(sel_target))
+    elemwise_table_map = {
+        op: dict(rows) for op, rows in elemwise_select_tables(sel_target).items()
+    }
     mod_kernels: dict[str, set[str]] = {}
 
     for nodes, inits, val_infos in parsed_graphs:
@@ -138,6 +155,12 @@ def _extract_single_target_modules(
                 kset.update(
                     select_conv_node_kernels(
                         nd, inits, val_infos, sel_target, conv_row_map
+                    )
+                )
+            elif op in ELEMWISE_OP_TYPES:
+                kset.update(
+                    select_elemwise_node_kernels(
+                        nd, inits, val_infos, sel_target, elemwise_table_map
                     )
                 )
 

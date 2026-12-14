@@ -282,6 +282,7 @@ def _parse_fb_tensor(buf: bytes, t: int) -> dict[str, Any]:
     info: dict[str, Any] = {
         "name": _fb_str(buf, name_f) if name_f else "",
         "dims": dims,
+        "has_dims": bool(dims_f),
         "dtype": dtype,
         "exponents": _fb_vec_i64(buf, exp_f) if exp_f else [],
     }
@@ -318,6 +319,7 @@ def _parse_fb_value_info(buf: bytes, vi: int) -> dict[str, Any]:
     vit_f = _fb_field(buf, vi, _VT_VALUE_INFO_TYPE)
     exp_f = _fb_field(buf, vi, _VT_VALUE_INFO_EXPONENTS)
     dims: list[int] = []
+    has_dims = False
     elem_type = 0
     if vit_f:
         ti = _fb_indirect(buf, vit_f)
@@ -331,6 +333,7 @@ def _parse_fb_value_info(buf: bytes, vi: int) -> dict[str, Any]:
                 sh = _fb_indirect(buf, shape_f)
                 dim_f = _fb_field(buf, sh, _VT_SHAPE_DIM)
                 if dim_f:
+                    has_dims = True
                     dv_start, dn = _fb_vec(buf, dim_f)
                     for j in range(dn):
                         d = _fb_indirect(buf, dv_start + j * 4)
@@ -338,10 +341,17 @@ def _parse_fb_value_info(buf: bytes, vi: int) -> dict[str, Any]:
                         if dval_f:
                             dv = _fb_indirect(buf, dval_f)
                             dv_val_f = _fb_field(buf, dv, _VT_DIM_VALUE_INT)
-                            dims.append(_i64(buf, dv_val_f) if dv_val_f else 0)
+                            if dv_val_f:
+                                dims.append(_i64(buf, dv_val_f))
+                            else:
+                                dims.append(0)
+                                has_dims = False
+                        else:
+                            has_dims = False
     return {
         "name": _fb_str(buf, name_f) if name_f else "",
         "dims": dims,
+        "has_dims": has_dims,
         "dtype": elem_type,
         "exponents": _fb_vec_i64(buf, exp_f) if exp_f else [],
     }

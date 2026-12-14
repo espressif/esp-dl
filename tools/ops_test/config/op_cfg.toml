@@ -766,7 +766,7 @@
     test_func = "ADD_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D"
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims)"
         [[ops_test.Add.cfg]]
         input_shape = [[1, 96, 5, 1], [1, 96, 5, 16]]
         export_name_prefix = "add_ishap_1_96_5_1_16"
@@ -972,7 +972,7 @@
     test_func = "SUB_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D"
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims)"
         [[ops_test.Sub.cfg]]
         input_shape = [[1, 96, 5, 16], [1, 96, 5, 1]]
         export_name_prefix = "sub_ishap_1_96_5_16_1"
@@ -1185,7 +1185,7 @@
     test_func = "MUL_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D"
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims)"
         [[ops_test.Mul.cfg]]
         input_shape = [[1, 96, 5, 16], [1, 96, 5, 1]]
         export_name_prefix = "mul_ishap_1_96_5_16_1"
@@ -1398,7 +1398,7 @@
     test_func = "DIV_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D"
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims)"
         [[ops_test.Div.cfg]]
         input_shape = [[1, 96, 5, 5], [1, 96, 5, 5]]
         export_name_prefix = "div_ishap_1_96_5_5"
@@ -2006,8 +2006,9 @@
         # exponent and shorten the exp16 high table, but this case never reads
         # that exponent: Model::test only checks outputs within 5e-4, which
         # still passes if the high-index return is skipped. The cutoff is
-        # asserted by test_dl_api (Unity group [api]) at exponent -9. relu stays
-        # off so the negative tail, and therefore max - x, is kept.
+        # asserted by test_op_norm.cpp (Unity group [op][norm][softmax]) at
+        # exponent -9. relu stays off so the negative tail, and therefore
+        # max - x, is kept.
         input_shape = [2, 96]
         export_name_prefix = "softmax_ishape_2_96_dim_-1_wide_range"
         dim = -1
@@ -2935,7 +2936,7 @@
 
     [ops_test.Greater]
     test_func = "GREATER_TEST"
-    quant_type = ["int8", "int16"]
+    quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
         [[ops_test.Greater.cfg]]
         input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
@@ -2976,7 +2977,7 @@
 
     [ops_test.GreaterOrEqual]
     test_func = "GREATEROREQUAL_TEST"
-    quant_type = ["int8", "int16"]
+    quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
         [[ops_test.GreaterOrEqual.cfg]]
         input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
@@ -3017,7 +3018,8 @@
 
     [ops_test.Equal]
     test_func = "EQUAL_TEST"
-    quant_type = ["int8", "int16"]
+    quant_type = ["int8", "int16", "float32"]
+    equal_mix = true
     package = "torch_ops_test"
         [[ops_test.Equal.cfg]]
         input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
@@ -3058,7 +3060,7 @@
 
     [ops_test.Less]
     test_func = "LESS_TEST"
-    quant_type = ["int8", "int16"]
+    quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
         [[ops_test.Less.cfg]]
         input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
@@ -3099,7 +3101,7 @@
 
     [ops_test.LessOrEqual]
     test_func = "LESSOREQUAL_TEST"
-    quant_type = ["int8", "int16"]
+    quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
         [[ops_test.LessOrEqual.cfg]]
         input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
@@ -3136,6 +3138,191 @@
         export_name_prefix = "LessOrEqual_ishap_1_4_5_1_bc_unalign"
         input0_is_weight = false
         input1_is_weight = false
+
+
+    [ops_test.Min]
+    test_func = "MIN_TEST"
+    quant_type = ["int8", "int16", "float32"]
+    package = "onnx_ops_test"
+    restrictions = "Support 1..N inputs, multidirectional broadcasting; INT8/INT16 requires matching per-tensor input/output exponent"
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 16]]
+        export_name_prefix = "Min_1in_1_4_5_16"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
+        export_name_prefix = "Min_ishap_1_4_5_16"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 1]]
+        export_name_prefix = "Min_ishap_1_4_5_16_bc"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 1], [1, 4, 5, 16]]
+        export_name_prefix = "Min_ishap_1_4_5_1_bc"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 31]]
+        export_name_prefix = "Min_ishap_1_4_5_31_unalign"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 1]]
+        export_name_prefix = "Min_ishap_1_4_5_31_bc_unalign"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 4, 1], [2, 4, 5]]
+        export_name_prefix = "Min_3d_broadcast"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[1, 8, 1], [1, 1, 16], [1, 8, 16]]
+        export_name_prefix = "Min_3in_inplace_last"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[8, 1], [1, 16], [4, 1, 1]]
+        export_name_prefix = "Min_3in_cross_broadcast"
+
+        [[ops_test.Min.cfg]]
+        input_shape = [[4, 1], [4, 1], [4, 17], [1, 17]]
+        export_name_prefix = "Min_4in_unalign_broadcast"
+
+
+    [ops_test.Max]
+    test_func = "MAX_TEST"
+    quant_type = ["int8", "int16", "float32"]
+    package = "onnx_ops_test"
+    restrictions = "Support 1..N inputs, multidirectional broadcasting; INT8/INT16 requires matching per-tensor input/output exponent"
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 16]]
+        export_name_prefix = "Max_1in_1_4_5_16"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
+        export_name_prefix = "Max_ishap_1_4_5_16"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 1]]
+        export_name_prefix = "Max_ishap_1_4_5_16_bc"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 1], [1, 4, 5, 16]]
+        export_name_prefix = "Max_ishap_1_4_5_1_bc"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 31]]
+        export_name_prefix = "Max_ishap_1_4_5_31_unalign"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 1]]
+        export_name_prefix = "Max_ishap_1_4_5_31_bc_unalign"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 4, 1], [2, 4, 5]]
+        export_name_prefix = "Max_3d_broadcast"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[1, 8, 1], [1, 1, 16], [1, 8, 16]]
+        export_name_prefix = "Max_3in_inplace_last"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[8, 1], [1, 16], [4, 1, 1]]
+        export_name_prefix = "Max_3in_cross_broadcast"
+
+        [[ops_test.Max.cfg]]
+        input_shape = [[4, 1], [4, 1], [4, 17], [1, 17]]
+        export_name_prefix = "Max_4in_unalign_broadcast"
+
+
+    [ops_test.And]
+    test_func = "AND_TEST"
+    quant_type = ["float32"]
+    input_dtype = "bool"
+    package = "torch_ops_test"
+    restrictions = "Bool inputs and output only (unquantized), multidirectional broadcasting"
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
+        export_name_prefix = "And_ishap_1_4_5_16"
+
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 1]]
+        export_name_prefix = "And_ishap_1_4_5_16_bc"
+
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 5, 1], [1, 4, 5, 16]]
+        export_name_prefix = "And_ishap_1_4_5_1_bc"
+
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 31]]
+        export_name_prefix = "And_ishap_1_4_5_31_unalign"
+
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 1]]
+        export_name_prefix = "And_ishap_1_4_5_31_bc_unalign"
+
+        [[ops_test.And.cfg]]
+        input_shape = [[1, 4, 1], [2, 4, 5]]
+        export_name_prefix = "And_3d_broadcast"
+
+
+    [ops_test.Or]
+    test_func = "OR_TEST"
+    quant_type = ["float32"]
+    input_dtype = "bool"
+    package = "torch_ops_test"
+    restrictions = "Bool inputs and output only (unquantized), multidirectional broadcasting"
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
+        export_name_prefix = "Or_ishap_1_4_5_16"
+
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 1]]
+        export_name_prefix = "Or_ishap_1_4_5_16_bc"
+
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 5, 1], [1, 4, 5, 16]]
+        export_name_prefix = "Or_ishap_1_4_5_1_bc"
+
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 31]]
+        export_name_prefix = "Or_ishap_1_4_5_31_unalign"
+
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 1]]
+        export_name_prefix = "Or_ishap_1_4_5_31_bc_unalign"
+
+        [[ops_test.Or.cfg]]
+        input_shape = [[1, 4, 1], [2, 4, 5]]
+        export_name_prefix = "Or_3d_broadcast"
+
+
+    [ops_test.Xor]
+    test_func = "XOR_TEST"
+    quant_type = ["float32"]
+    input_dtype = "bool"
+    package = "torch_ops_test"
+    restrictions = "Bool inputs and output only (unquantized), multidirectional broadcasting"
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 16]]
+        export_name_prefix = "Xor_ishap_1_4_5_16"
+
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 5, 16], [1, 4, 5, 1]]
+        export_name_prefix = "Xor_ishap_1_4_5_16_bc"
+
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 5, 1], [1, 4, 5, 16]]
+        export_name_prefix = "Xor_ishap_1_4_5_1_bc"
+
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 31]]
+        export_name_prefix = "Xor_ishap_1_4_5_31_unalign"
+
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 5, 31], [1, 4, 5, 1]]
+        export_name_prefix = "Xor_ishap_1_4_5_31_bc_unalign"
+
+        [[ops_test.Xor.cfg]]
+        input_shape = [[1, 4, 1], [2, 4, 5]]
+        export_name_prefix = "Xor_3d_broadcast"
 
     [ops_test.ReverseSequence]
     test_func = "REVERSESEQUENCE_TEST"
@@ -4071,7 +4258,7 @@
     test_func = "POW_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D, multidirectional broadcasting"
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims)"
         [[ops_test.Pow.cfg]]
         input_shape = [[1, 4, 1], [2, 4, 5]]
         export_name_prefix = "pow_3d_same_shape"
@@ -4098,7 +4285,7 @@
     quant_type = ["int8", "int16", "float32"]
     package = "onnx_ops_test"
     targets = ["esp32s3", "esp32p4"]
-    restrictions = "Support up to 4D, multidirectional broadcasting, fmod=1 (C-style). Per ONNX spec fmod=0 is integer-only."
+    restrictions = "Multidirectional broadcasting (up to 10 coalesced dims), fmod=1 (C-style). Per ONNX spec fmod=0 is integer-only."
 
         [[ops_test.Mod.cfg]]
         input_shape = [[1, 96, 5, 5], [1, 96, 5, 5]]

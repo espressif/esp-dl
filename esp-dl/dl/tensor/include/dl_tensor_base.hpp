@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dl_define.hpp"
 #include "dl_tool.hpp"
 #include "esp_log.h"
 #include <stdarg.h>
@@ -237,28 +238,6 @@ public:
 };
 
 /**
- * @brief The data type of esp-dl is same as flatbuffer's data type.
- */
-typedef enum {
-    DATA_TYPE_UNDEFINED = 0,
-    DATA_TYPE_FLOAT = 1,
-    DATA_TYPE_UINT8 = 2,
-    DATA_TYPE_INT8 = 3,
-    DATA_TYPE_UINT16 = 4,
-    DATA_TYPE_INT16 = 5,
-    DATA_TYPE_INT32 = 6,
-    DATA_TYPE_INT64 = 7,
-    DATA_TYPE_STRING = 8,
-    DATA_TYPE_BOOL = 9,
-    DATA_TYPE_FLOAT16 = 10,
-    DATA_TYPE_DOUBLE = 11,
-    DATA_TYPE_UINT32 = 12,
-    DATA_TYPE_UINT64 = 13,
-    DATA_TYPE_MIN = DATA_TYPE_UNDEFINED,
-    DATA_TYPE_MAX = DATA_TYPE_UINT64
-} dtype_t;
-
-/**
  * quantize float data into integer data
  */
 template <typename RT, typename T = float>
@@ -269,11 +248,6 @@ RT quantize(T input, float inv_scale);
  */
 template <typename T, typename RT = float>
 RT dequantize(T input, float scale);
-
-/**
- * @brief Return the bytes of data type
- */
-size_t dtype_sizeof(dtype_t dtype);
 
 /**
  * @brief Return the data type string

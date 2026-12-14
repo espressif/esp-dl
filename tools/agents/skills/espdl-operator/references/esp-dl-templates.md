@@ -4,7 +4,7 @@ This document provides annotated templates aligned with the refactored ESP-DL ar
 - **Thin Module** delegating to a reusable **Base** executor class
 - **1-arg self-contained kernels** (`void (*)(void *args)`) shared across C, PIE SIMD, and `forward_dual_core`
 - **ABI-locked `Args`** (`static_assert(offsetof(...))`)
-- **Table-driven kernel selection** (`dl_<base>_select.inc` + `std::lower_bound`) paired with
+- **Table-driven kernel selection** (`select/dl_<op>_select.inc` + `std::lower_bound`) paired with
   `esp-dl/spec/rules/<base>.py` and `tools/host_test/strip_cases/<base>.py`
 - **Per-symbol ASM sections** (`.section .text.<sym>, "ax", @progbits`) for `--gc-sections` stripping
 
@@ -96,8 +96,8 @@ public:
 
 > **Multi-op family pattern**: When multiple ONNX ops share one Base (e.g., binary Elementwise or
 > Reduce families), parameterize a single header with `template <base::FamilyOp Op> class FamilyModule`
-> and export `using OpA = FamilyModule<base::FamilyOp::OpA>;`. Map all ops in `OP_TYPES` to that
-> single header inside `esp-dl/spec/registry.py::module_header()`.
+> and export `using OpA = FamilyModule<base::FamilyOp::OpA>;`, then `#include` that single header
+> in `esp-dl/dl/module/src/dl_module_creator.cpp`.
 
 ---
 
@@ -187,7 +187,7 @@ struct dl_<base>_sel_row {
 };
 
 static const dl_<base>_sel_row dl_<base>_sel[] = {
-#include "dl_<base>_select.inc"
+#include "select/dl_<op>_select.inc"
     {0, nullptr},
 };
 
@@ -330,7 +330,9 @@ public:
 private:
     bool fill_args(MyBaseArgs &args, TensorBase *input, TensorBase *output, runtime_mode_t mode) const;
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static int split_args(MyBaseArgs args[2], runtime_mode_t mode);
+    static __attribute__((noinline)) bool try_dispatch_dual_core(mybase_fn_t fn,
+                                                                 const MyBaseArgs &args,
+                                                                 runtime_mode_t mode);
 #endif
 
     int m_axis;
@@ -353,27 +355,20 @@ namespace base {
 
 void MyBase::operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode) const
 {
-#if CONFIG_FREERTOS_NUMBER_OF_CORES == 1
-    MyBaseArgs args = {};
+    MyBaseArgs args;
     if (!fill_args(args, input, output, mode)) {
         return;
     }
     mybase_fn_t fn = mybase_select_kernel(args);
-    if (fn) {
-        fn(&args);
-    }
-#else
-    MyBaseArgs args[2] = {};
-    if (!fill_args(args[0], input, output, mode)) {
+    if (!fn) {
         return;
     }
-    mybase_fn_t fn = mybase_select_kernel(args[0]);
-    if (fn) {
-        if (split_args(args, mode) == 1) {
-            fn(&args[0]);
-        } else {
-            forward_dual_core(fn, &args[0], &args[1]);
-        }
+#if CONFIG_FREERTOS_NUMBER_OF_CORES == 1
+    (void)mode;
+    fn(&args);
+#else
+    if (!try_dispatch_dual_core(fn, args, mode)) {
+        fn(&args);
     }
 #endif
 }
@@ -381,27 +376,33 @@ void MyBase::operator()(TensorBase *input, TensorBase *output, runtime_mode_t mo
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 static constexpr size_t kAutoDualCoreMinElements = 768;
 
-int MyBase::split_args(MyBaseArgs args[2], runtime_mode_t mode)
+bool MyBase::try_dispatch_dual_core(mybase_fn_t fn, const MyBaseArgs &src, runtime_mode_t mode)
 {
-    MyBaseArgs &t0 = args[0];
-    const bool dual = t0.outer_num >= 2 &&
-        (mode == RUNTIME_MODE_MULTI_CORE ||
-         (mode == RUNTIME_MODE_AUTO &&
-          static_cast<size_t>(t0.outer_num) * static_cast<size_t>(t0.inner_dim) >= kAutoDualCoreMinElements));
-    if (!dual) {
-        return 1;
+    if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
+        return false;
     }
-    const int32_t half = t0.outer_num / 2;
-    const size_t elem_bytes =
-        (t0.quant_type == QUANT_TYPE_SYMM_8BIT) ? 1 : ((t0.quant_type == QUANT_TYPE_SYMM_16BIT) ? 2 : 4);
-    const size_t byte_off = static_cast<size_t>(half) * static_cast<size_t>(t0.inner_dim) * elem_bytes;
+    if (src.outer_num < 2) {
+        return false;
+    }
+    if (mode == RUNTIME_MODE_AUTO &&
+        static_cast<size_t>(src.outer_num) * static_cast<size_t>(src.inner_dim) < kAutoDualCoreMinElements) {
+        return false;
+    }
 
-    args[1] = t0;
-    t0.outer_num = half;
-    args[1].outer_num -= half;
-    args[1].input_element = static_cast<const uint8_t *>(t0.input_element) + byte_off;
-    args[1].output_element = static_cast<uint8_t *>(t0.output_element) + byte_off;
-    return 2;
+    const int32_t half = src.outer_num / 2;
+    const size_t elem_bytes =
+        (src.quant_type == QUANT_TYPE_SYMM_8BIT) ? 1 : ((src.quant_type == QUANT_TYPE_SYMM_16BIT) ? 2 : 4);
+    const size_t byte_off = static_cast<size_t>(half) * static_cast<size_t>(src.inner_dim) * elem_bytes;
+
+    MyBaseArgs tasks[2];
+    tasks[0] = src;
+    tasks[1] = src;
+    tasks[0].outer_num = half;
+    tasks[1].outer_num -= half;
+    tasks[1].input_element = static_cast<const uint8_t *>(src.input_element) + byte_off;
+    tasks[1].output_element = static_cast<uint8_t *>(src.output_element) + byte_off;
+    forward_dual_core(fn, &tasks[0], &tasks[1]);
+    return true;
 }
 #endif
 
@@ -481,8 +482,8 @@ def select_mybase_node_kernels(
 ```
 
 Then hook `<base>` into:
-- `esp-dl/spec/registry.py` (`ALL_BASES`, `ALL_MODULES`, `module_base`, `module_legal_kernels`, `base_legal_kernels`, and `module_header` if needed)
-- `esp-dl/spec/generate.py` (`validate_select()` + write `dl_<base>_select.inc` inside `write_all_select_tables()`)
+- `esp-dl/spec/registry.py` (`ALL_SELECT_TABLES`, `ALL_BASES`, `ALL_MODULES`, `module_base`, `module_legal_kernels`, `base_legal_kernels`) and `esp-dl/dl/module/src/dl_module_creator.cpp` (add `#include` if new header)
+- `esp-dl/spec/generate.py` (`validate_select()` + write `select/dl_<op>_select.inc` inside `write_all_select_tables()`)
 - `esp-dl/spec/resolve.py` (call `select_<base>_node_kernels` when `op_type in OP_TYPES`)
 
 ---
@@ -560,15 +561,9 @@ returning `None`).
 | C reference kernel | `dl/base/kernel/dl_<base>_c.hpp/.cpp` | `dl_c_s8_<op>`, `dl_c_s16_<op>`, `dl_c_f32_<op>` |
 | PIE V1 ASM (ESP32-S3) | `dl/base/isa/tie728/dl_tie728_<base>.S` | `dl_tie728_s8_<op>`, `dl_tie728_s16_<op>` |
 | PIE V2 ASM (P4 / S31) | `dl/base/isa/esp32p4/dl_esp32p4_<base>.S` | `dl_esp32p4_s8_<op>`, `dl_esp32p4_s16_<op>` |
-| Generated table | `dl_<base>_select.inc` | `dl_conv_select.inc` |
+| Generated table | `select/dl_<op>_select.inc` | `select/dl_conv_select.inc` |
 | Spec rule module | `esp-dl/spec/rules/<base>.py` | `esp-dl/spec/rules/conv.py` |
 | Host verifier module | `tools/host_test/strip_cases/<base>.py` | `tools/host_test/strip_cases/conv.py` |
-
-Snake-case conversion (`registry.py::module_header`):
-- `HardSwish` → `dl_module_hard_swish.hpp`
-- `GlobalAveragePool` → `dl_module_global_average_pool.hpp`
-- Exceptions (`MatMul`, `PRelu`, `Gelu`, multi-op family headers) go into `_SPECIAL_MODULE_HEADERS`
-  or family checks in `esp-dl/spec/registry.py`.
 
 ---
 

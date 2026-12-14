@@ -144,6 +144,48 @@ def resolve_quant_type(quant_type, num_of_bits, use_float):
     raise ValueError("Unsupported bits: {}".format(num_of_bits))
 
 
+_DTYPE_MAP = {
+    "float32": torch.float32,
+    "float": torch.float32,
+    "bool": torch.bool,
+    "int32": torch.int32,
+    "int64": torch.int64,
+}
+
+
+def _make_equal_mix_pair(shape0, shape1):
+    """Build two float tensors where ~50% of broadcast elements are equal."""
+    bshape = list(torch.broadcast_shapes(shape0, shape1))
+    s0, s1 = list(shape0), list(shape1)
+    if s0 == bshape and s1 == bshape:
+        a = torch.randn(size=bshape)
+        noise = torch.randn(size=bshape)
+        mask = torch.randint(0, 2, size=bshape, dtype=torch.bool)
+        b = torch.where(mask, a, noise)
+        return [a, b]
+    if s0 == bshape:
+        b = torch.randn(size=s1)
+        noise = torch.randn(size=bshape)
+        mask = torch.randint(0, 2, size=bshape, dtype=torch.bool)
+        a = torch.where(mask, b.expand(bshape), noise)
+        return [a, b]
+    if s1 == bshape:
+        a = torch.randn(size=s0)
+        noise = torch.randn(size=bshape)
+        mask = torch.randint(0, 2, size=bshape, dtype=torch.bool)
+        b = torch.where(mask, a.expand(bshape), noise)
+        return [a, b]
+    # Cross-broadcast (neither operand has full bshape): set ~sqrt(0.5) of each side
+    # to a shared value so ~50% of broadcasted pairs match.
+    a = torch.randn(size=s0)
+    b = torch.randn(size=s1)
+    shared = torch.randn(1).item()
+    p = 0.5**0.5
+    a = torch.where(torch.rand(size=s0) < p, torch.full_like(a, shared), a)
+    b = torch.where(torch.rand(size=s1) < p, torch.full_like(b, shared), b)
+    return [a, b]
+
+
 class BaseInferencer:
     def __init__(
         self,
@@ -193,6 +235,10 @@ class BaseInferencer:
             self.model_cfg.get("preserve_input_shapes", False)
         )
 
+        # Resolve input dtype before building calibration dataset.
+        dtype_name = self.model_cfg.get("input_dtype", "float32")
+        self.input_dtype = _DTYPE_MAP[dtype_name]
+
         # get calibration dataset.
         calibration_dataset = self.load_calibration_dataset()
         self.calib_dataloader = DataLoader(
@@ -207,7 +253,6 @@ class BaseInferencer:
         self.num_of_bits = _QUANT_TYPE_ACT_BITS[self.quant_type]
         self.model_version = model_version
         self.target = target
-        self.input_dtype = torch.float
         self.test_max_error = test_max_error
 
     def __call__(self):
@@ -240,6 +285,19 @@ class BaseInferencer:
             "test_max_error": format(self.test_max_error, "g"),
         }
 
+        # Explicit test inputs for non-float dtypes (e.g. bool) or equal_mix cases.
+        explicit_inputs = None
+        if self.input_dtype == torch.bool:
+            explicit_inputs = [
+                torch.randint(0, 2, size=s, dtype=torch.bool, device=self.device_str)
+                for s in self.input_shape
+            ]
+        elif self.model_cfg.get("equal_mix", False) and len(self.input_shape) == 2:
+            explicit_inputs = [
+                t.type(self.input_dtype).to(self.device_str)
+                for t in _make_equal_mix_pair(self.input_shape[0], self.input_shape[1])
+            ]
+
         if self.onnx_file is None:
             espdl_quantize_torch(
                 model=self.model,
@@ -247,6 +305,7 @@ class BaseInferencer:
                 calib_dataloader=self.calib_dataloader,
                 calib_steps=self.calib_steps,
                 input_shape=self.input_shape,
+                inputs=explicit_inputs,
                 target=self.target,
                 num_of_bits=self.num_of_bits,
                 collate_fn=collate_fn,
@@ -260,6 +319,7 @@ class BaseInferencer:
                 int16_lut_step=1,
                 metadata_props=metadata_props,
                 quant_type=self.quant_type,
+                input_dtype=self.input_dtype,
             )
 
         else:
@@ -269,6 +329,7 @@ class BaseInferencer:
                 calib_dataloader=self.calib_dataloader,
                 calib_steps=self.calib_steps,
                 input_shape=self.input_shape,
+                inputs=explicit_inputs,
                 target=self.target,
                 num_of_bits=self.num_of_bits,
                 collate_fn=collate_fn,
@@ -284,25 +345,40 @@ class BaseInferencer:
                 quant_type=self.quant_type,
             )
 
+    def _gen_sample_tensor(self, shape):
+        if self.input_dtype == torch.bool:
+            return torch.randint(0, 2, size=shape, dtype=torch.bool)
+        return torch.randn(size=shape)
+
     def load_calibration_dataset(self) -> Iterable:
-        if self.preserve_input_shapes:
-            if not self.multi_input:
+        if self.model_cfg.get("equal_mix", False) and len(self.input_shape) == 2:
+            if self.preserve_input_shapes:
                 return [
-                    torch.randn(size=self.input_shape[0])
+                    _make_equal_mix_pair(self.input_shape[0], self.input_shape[1])
                     for _ in range(self.batch_size)
                 ]
             return [
-                [torch.randn(size=shape) for shape in self.input_shape]
+                _make_equal_mix_pair(self.input_shape[0][1:], self.input_shape[1][1:])
+                for _ in range(self.batch_size)
+            ]
+        if self.preserve_input_shapes:
+            if not self.multi_input:
+                return [
+                    self._gen_sample_tensor(self.input_shape[0])
+                    for _ in range(self.batch_size)
+                ]
+            return [
+                [self._gen_sample_tensor(shape) for shape in self.input_shape]
                 for _ in range(self.batch_size)
             ]
         if not self.multi_input:
             return [
-                torch.randn(size=self.input_shape[0][1:])
+                self._gen_sample_tensor(self.input_shape[0][1:])
                 for _ in range(self.batch_size)
             ]
         else:
             return [
-                [torch.randn(size=i[1:]) for i in self.input_shape]
+                [self._gen_sample_tensor(i[1:]) for i in self.input_shape]
                 for _ in range(self.batch_size)
             ]
 
@@ -443,6 +519,12 @@ if __name__ == "__main__":
                         )
                     seen_prefixes.add(export_prefix)
                     cfg["per_channel_enable"] = per_channel_enable
+                    for inherited_key in ("input_dtype", "equal_mix"):
+                        if (
+                            inherited_key not in cfg
+                            and inherited_key in op_test_config[op_type]
+                        ):
+                            cfg[inherited_key] = op_test_config[op_type][inherited_key]
                     test_max_error = resolve_max_error(
                         quant_type,
                         config["meta"],

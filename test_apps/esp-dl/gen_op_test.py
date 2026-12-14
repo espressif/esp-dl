@@ -23,23 +23,25 @@ def _include_float32_package(target):
     return target in (None, "all") or target in _FLOAT32_PACKAGE_TARGETS
 
 
-def package_names_for_op(op_type, op_cfg=None, target=None):
-    if op_type not in _SPLIT_BY_QUANT_OPS:
-        return [op_type]
-    quant_types = (op_cfg or {}).get("quant_type") or ["int8", "int16", "w8a16"]
-    names = []
-    seen = set()
-    for item in quant_types:
+def _exported_package_suffixes(op_cfg, target):
+    """Return package suffixes that gen_test_cases.py actually exports for this op on target."""
+    suffixes = []
+    for item in (op_cfg or {}).get("quant_type") or []:
         suffix = _CFG_TO_PACKAGE_SUFFIX.get(item)
-        if not suffix:
+        if suffix is None:
             continue
         if suffix == "_f32" and not _include_float32_package(target):
             continue
-        name = op_type + suffix
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
-    return names or [op_type]
+        if suffix not in suffixes:
+            suffixes.append(suffix)
+    return suffixes
+
+
+def package_names_for_op(op_type, op_cfg=None, target=None):
+    suffixes = _exported_package_suffixes(op_cfg, target)
+    if op_type not in _SPLIT_BY_QUANT_OPS:
+        return [op_type] if suffixes else []
+    return [op_type + suffix for suffix in suffixes]
 
 
 # pytest-embedded's run_all_single_board_cases defaults to 30s. C kernels on
@@ -139,14 +141,29 @@ def gen_pytest_script_by_config(
         print(f"No model found in {config_file}")
 
 
-def gen_pytest_script_by_type(op_type, pytest_file, target="esp32p4", env="esp32p4"):
-    # models = get_model_names(model_path)
-    models = package_names_for_op(op_type, target=target)
+_DEFAULT_OP_CFG_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "tools",
+    "ops_test",
+    "config",
+    "op_cfg.toml",
+)
+
+
+def gen_pytest_script_by_type(
+    op_type,
+    pytest_file,
+    target="esp32p4",
+    env="esp32p4",
+    config_file=_DEFAULT_OP_CFG_FILE,
+):
+    op_cfg = toml.load(config_file)["ops_test"].get(op_type)
+    models = package_names_for_op(op_type, op_cfg, target)
     if len(models) > 0:
         print(models)
         write_pytest_script(pytest_file, target, env, models)
     else:
-        print(f"No model found in {model_path}")
+        print(f"No model found for {op_type} in {config_file}")
 
 
 if __name__ == "__main__":

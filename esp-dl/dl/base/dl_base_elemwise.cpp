@@ -1,331 +1,946 @@
 #include "dl_base_elemwise.hpp"
-#include "dl_base_isa.hpp"
+#include "dl_base.hpp"
+#include "dl_elemwise_kernel.hpp"
+#include "dl_tool.hpp"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_memory_utils.h"
+#include <cstring>
+#include <utility>
 
 namespace dl {
 namespace base {
 
-int calculate_elemwise_stride(const int *shape, int rank, int dim)
-{
-    int offset = 0;
-    if (shape[dim] > 1) {
-        if (shape[dim + 1] > 1) {
-            // case1: (n, n)
-            return offset;
-        } else {
-            // case1: (n, 1)
-            offset = 1;
-            for (int i = dim + 1; i < rank; i++) {
-                offset *= shape[i];
-            }
-            return offset;
+namespace {
+
+/* ==========================================================================
+ * Internal ElemwiseCore: Check, FillArgs, MinBytes & Dispatch
+ * ========================================================================== */
+
+class ElemwiseCore {
+public:
+    // --- Input dtype checks ---
+
+    static bool check_numeric(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
+    {
+        if (!ElemwiseContract::is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype ||
+            output->dtype != input0->dtype) {
+            ESP_LOGE(op_name,
+                     "%s requires matching INT8/INT16/FLOAT tensors (in0=%d, in1=%d, out=%d)",
+                     op_name,
+                     static_cast<int>(input0->dtype),
+                     static_cast<int>(input1->dtype),
+                     static_cast<int>(output->dtype));
+            return false;
         }
-    } else {
-        if (shape[dim + 1] > 1) {
-            // case1: (1, n)
-            offset = -1;
-            for (int i = dim + 1; i < rank; i++) {
-                offset *= shape[i];
-            }
-            return offset;
-        } else {
-            // case1: (1, 1)
-            return offset;
+        return true;
+    }
+
+    static bool check_compare(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
+    {
+        if (!ElemwiseContract::is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype ||
+            output->dtype != DATA_TYPE_BOOL) {
+            ESP_LOGE(op_name,
+                     "%s requires matching INT8/INT16/FLOAT inputs and DATA_TYPE_BOOL output (in0=%d, in1=%d, out=%d)",
+                     op_name,
+                     static_cast<int>(input0->dtype),
+                     static_cast<int>(input1->dtype),
+                     static_cast<int>(output->dtype));
+            return false;
         }
-    }
-    return offset;
-}
-
-template <typename in_feature_t, typename out_feature_t>
-std::vector<elemwiseArgsType<in_feature_t, out_feature_t>> get_elemwise_operation_args(
-    TensorBase *output, TensorBase *input0, TensorBase *input1, const runtime_mode_t runtime_mode)
-{
-    elemwiseArgsType<in_feature_t, out_feature_t> args;
-
-    // Align the shape of input1 and input0 with output.
-    //
-    // This runs on every forward, so the working shapes are kept in fixed-size
-    // stack arrays. Going through std::vector here cost four heap round trips
-    // per call, which dominated the run time of small element-wise tensors.
-    // Rank accepted before broadcast merge. The loops below still stop at 4D;
-    // a rank-5 Mul/Add (deformable-attention sampling locations) collapses to
-    // <=4 here. Raising this does not add a 5D kernel.
-    constexpr int kMaxDims = 5;
-    const std::vector<int> &output_shape_ref = output->get_shape();
-    const std::vector<int> &input0_shape_ref = input0->get_shape();
-    const std::vector<int> &input1_shape_ref = input1->get_shape();
-    int dims = static_cast<int>(output_shape_ref.size());
-    if (dims > kMaxDims) {
-        ESP_LOGE("Element-wise", "Do not support dim=%d", dims);
-        return std::vector<elemwiseArgsType<in_feature_t, out_feature_t>>();
+        return true;
     }
 
-    int output_shape[kMaxDims];
-    int input0_shape[kMaxDims];
-    int input1_shape[kMaxDims];
-    // Right-align the inputs against the output, padding the leading axes with 1.
-    const int input0_pad = dims - static_cast<int>(input0_shape_ref.size());
-    const int input1_pad = dims - static_cast<int>(input1_shape_ref.size());
-    for (int i = 0; i < dims; i++) {
-        output_shape[i] = output_shape_ref[i];
-        input0_shape[i] = i < input0_pad ? 1 : input0_shape_ref[i - input0_pad];
-        input1_shape[i] = i < input1_pad ? 1 : input1_shape_ref[i - input1_pad];
+    static bool check_logical(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
+    {
+        if (input0->dtype != DATA_TYPE_BOOL || input1->dtype != DATA_TYPE_BOOL || output->dtype != DATA_TYPE_BOOL) {
+            ESP_LOGE(op_name,
+                     "%s requires DATA_TYPE_BOOL tensors (in0=%d, in1=%d, out=%d)",
+                     op_name,
+                     static_cast<int>(input0->dtype),
+                     static_cast<int>(input1->dtype),
+                     static_cast<int>(output->dtype));
+            return false;
+        }
+        return true;
     }
 
-    // Merge input0 and input1 shape
-    // case1: (m,n) + (m,n) -> (m*n) + (m*n)
-    // case2: (m,1) + (n,1) -> (m*n) + (1)
-    // case3: (1,m) + (1,n) -> (1) + (m*n)
-    int merged_dims = dims;
-    for (int i = 0; i < dims; i++) {
-        int j = i + 1;
-        for (; j < dims; j++) {
-            if (input0_shape[i] == input1_shape[i] && input0_shape[j] == input1_shape[j]) {
-                input0_shape[i] *= input0_shape[j];
-                input1_shape[i] *= input1_shape[j];
-                output_shape[i] *= output_shape[j];
-                input0_shape[j] = 1;
-                input1_shape[j] = 1;
-                output_shape[j] = 1;
-            } else if (input0_shape[i] == 1 && input0_shape[j] == 1) {
-                input1_shape[i] *= input1_shape[j];
-                output_shape[i] *= output_shape[j];
-                input1_shape[j] = 1;
-                output_shape[j] = 1;
-            } else if (input1_shape[i] == 1 && input1_shape[j] == 1) {
-                input0_shape[i] *= input0_shape[j];
-                output_shape[i] *= output_shape[j];
-                input0_shape[j] = 1;
-                output_shape[j] = 1;
+    // --- Broadcast & operator-specific argument builders ---
+
+    static bool fill_default_args(ElemwiseArgs &args,
+                                  TensorBase *input0,
+                                  TensorBase *input1,
+                                  TensorBase *output,
+                                  bool force_swap,
+                                  bool commutative)
+    {
+        const std::vector<int> &output_shape_ref = output->get_shape();
+        const std::vector<int> &input0_shape_ref = input0->get_shape();
+        const std::vector<int> &input1_shape_ref = input1->get_shape();
+        const int ndim = static_cast<int>(output_shape_ref.size());
+
+        constexpr int kMaxInputDims = 16;
+        if (ndim > kMaxInputDims) {
+            ESP_LOGE("Element-wise", "Do not support input rank=%d (max %d)", ndim, kMaxInputDims);
+            return false;
+        }
+
+        // 1. Single-pass right-align, strip length-1 dims, and coalesce adjacent dims with identical broadcast mask:
+        //    bit 0: input0 varies along dim k; bit 1: input1 varies along dim k.
+        int out_dims[kMaxInputDims];
+        uint8_t masks[kMaxInputDims];
+        const int in0_pad = ndim - static_cast<int>(input0_shape_ref.size());
+        const int in1_pad = ndim - static_cast<int>(input1_shape_ref.size());
+        // Reject non-positive dims while right-aligning, stripping length-1 axes, and coalescing
+        // adjacent dims with identical broadcast mask in a single pass.
+        int M = 0;
+        for (int k = 0; k < ndim; ++k) {
+            const int o = output_shape_ref[k];
+            const int a = (k < in0_pad) ? 1 : input0_shape_ref[k - in0_pad];
+            const int b = (k < in1_pad) ? 1 : input1_shape_ref[k - in1_pad];
+            if (__builtin_expect(o < 1 || a < 1 || b < 1, 0)) {
+                ESP_LOGE("Element-wise", "Invalid non-positive dim[%d] (out=%d, in0=%d, in1=%d)", k, o, a, b);
+                return false;
+            }
+            if (o == 1) {
+                continue;
+            }
+            const uint8_t mask = static_cast<uint8_t>((a > 1 ? 1 : 0) | (b > 1 ? 2 : 0));
+            if (M > 0 && masks[M - 1] == mask) {
+                out_dims[M - 1] *= o;
             } else {
-                break;
+                out_dims[M] = o;
+                masks[M] = mask;
+                ++M;
             }
         }
-        if (j == dims) {
-            merged_dims = i + 1;
-            break;
+        if (M == 0) {
+            out_dims[0] = 1;
+            masks[0] = 0;
+            M = 1;
         }
-    }
 
-    // printf("merged shape:%d\n", merged_dims);
-    // printf("shape: %s, shape:%s shape:%s\n",
-    //        vector_to_string(input0_shape).c_str(),
-    //        vector_to_string(input1_shape).c_str(),
-    //        vector_to_string(output_shape).c_str());
+        const int outer_dims = (M >= 2) ? (M - 2) : 0;
+        if (outer_dims > kMaxElemwiseOuterDims) {
+            ESP_LOGE("Element-wise", "Coalesced outer_dims=%d exceeds max %d", outer_dims, kMaxElemwiseOuterDims);
+            return false;
+        }
 
-    // Assign args
-    // Note: d0 is the last dimension of the input/output tensor.
-    // It is convenient to support the higher dimensions in the future.
-    assert(merged_dims <= 4); // only support 4D element-wise op
-    args.output_element = output->get_element_ptr<out_feature_t>();
-    args.input0_element = input0->get_element_ptr<in_feature_t>();
-    args.input1_element = input1->get_element_ptr<in_feature_t>();
-    switch (merged_dims) {
-    case 1:
-        args.dims = 1;
-        args.output_d0 = output_shape[0];
+        const void *in0_ptr = input0->get_element_ptr();
+        const void *in1_ptr = input1->get_element_ptr();
+        int in0_exp = input0->exponent;
+        int in1_exp = input1->exponent;
 
-        args.input0_d0 = input0_shape[0];
-        args.input1_d0 = input1_shape[0];
-        break;
-    case 2:
-        args.dims = 2;
-        args.output_d0 = output_shape[1];
-        args.output_d1 = output_shape[0];
-
-        args.input0_d0 = input0_shape[1];
-        args.input1_d0 = input1_shape[1];
-        args.input0_d1_stride = input0_shape[0] == 1 ? 0 : input0_shape[1];
-        args.input1_d1_stride = input1_shape[0] == 1 ? 0 : input1_shape[1];
-        break;
-    case 3:
-        args.dims = 3;
-        args.output_d0 = output_shape[2];
-        args.output_d1 = output_shape[1];
-        args.output_d2 = output_shape[0];
-
-        args.input0_d0 = input0_shape[2];
-        args.input1_d0 = input1_shape[2];
-        args.input0_d1_stride = input0_shape[1] == 1 ? 0 : input0_shape[2];
-        args.input1_d1_stride = input1_shape[1] == 1 ? 0 : input1_shape[2];
-        args.input0_d2_stride = calculate_elemwise_stride(input0_shape, dims, 0);
-        args.input1_d2_stride = calculate_elemwise_stride(input1_shape, dims, 0);
-        break;
-    case 4:
-        args.dims = 4;
-        args.output_d0 = output_shape[3];
-        args.output_d1 = output_shape[2];
-        args.output_d2 = output_shape[1];
-        args.output_d3 = output_shape[0];
-
-        args.input0_d0 = input0_shape[3];
-        args.input1_d0 = input1_shape[3];
-        args.input0_d1_stride = input0_shape[2] == 1 ? 0 : input0_shape[3];
-        args.input1_d1_stride = input1_shape[2] == 1 ? 0 : input1_shape[3];
-        args.input0_d2_stride = calculate_elemwise_stride(input0_shape, dims, 1);
-        args.input1_d2_stride = calculate_elemwise_stride(input1_shape, dims, 1);
-        args.input0_d3_stride = calculate_elemwise_stride(input0_shape, dims, 0);
-        args.input1_d3_stride = calculate_elemwise_stride(input1_shape, dims, 0);
-        break;
-    default:
-        ESP_LOGE("Element-wise", "Do not support dim=%d", merged_dims);
-        break;
-    }
-
-    // for ISA
-    int u = 16 / sizeof(in_feature_t);
-    int c_div_x = args.output_d0 / u;
-    args.c_remainder = (args.output_d0 % u) * sizeof(in_feature_t);
-    args.c_div_x_1 = c_div_x - 1;
-    args.c_div_2x_1 = DL_MAX(c_div_x / 2 - 1, 0);
-    args.c_left_x_1 = c_div_x - 2 * args.c_div_2x_1 - 1;
-
-    args.mul_shift = output->exponent - input0->exponent - input1->exponent;
-
-    args.input0_scale = DL_SCALE(input0->exponent);
-    args.input1_scale = DL_SCALE(input1->exponent);
-    args.output_rescale = DL_RESCALE(output->exponent);
-    // args.mul_shift = DL_MAX(args.mul_shift, 0); //
-    args.compare_mask = 1;
-
-    // todo:: support two core
-    std::vector<elemwiseArgsType<in_feature_t, out_feature_t>> m_args(1, args);
-    return m_args;
-}
-template std::vector<elemwiseArgsType<int8_t>> get_elemwise_operation_args(TensorBase *output,
-                                                                           TensorBase *input0,
-                                                                           TensorBase *input1,
-                                                                           const runtime_mode_t runtime_mode);
-template std::vector<elemwiseArgsType<int16_t>> get_elemwise_operation_args(TensorBase *output,
-                                                                            TensorBase *input0,
-                                                                            TensorBase *input1,
-                                                                            const runtime_mode_t runtime_mode);
-template std::vector<elemwiseArgsType<float>> get_elemwise_operation_args(TensorBase *output,
-                                                                          TensorBase *input0,
-                                                                          TensorBase *input1,
-                                                                          const runtime_mode_t runtime_mode);
-template std::vector<elemwiseArgsType<int8_t, bool>> get_elemwise_operation_args(TensorBase *output,
-                                                                                 TensorBase *input0,
-                                                                                 TensorBase *input1,
-                                                                                 const runtime_mode_t runtime_mode);
-template std::vector<elemwiseArgsType<int16_t, bool>> get_elemwise_operation_args(TensorBase *output,
-                                                                                  TensorBase *input0,
-                                                                                  TensorBase *input1,
-                                                                                  const runtime_mode_t runtime_mode);
-
-// 4D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t>
-void elemwise_loop_4d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func)
-{
-    out_feature_t *output_element = args->output_element;
-    in_feature_t *input0_element = args->input0_element;
-    in_feature_t *input1_element = args->input1_element;
-    int output_d0 = args->output_d0;
-    int input0_d1_stride = args->input0_d1_stride;
-    int input1_d1_stride = args->input1_d1_stride;
-    int input0_d2_stride = args->input0_d2_stride;
-    int input1_d2_stride = args->input1_d2_stride;
-    int input0_d3_stride = args->input0_d3_stride;
-    int input1_d3_stride = args->input1_d3_stride;
-
-    for (int d3 = 0; d3 < args->output_d3; d3++) {
-        for (int d2 = 0; d2 < args->output_d2; d2++) {
-            for (int d1 = 0; d1 < args->output_d1; d1++) {
-                elemwise_func(output_element, input0_element, input1_element, args);
-                output_element += output_d0;
-                input0_element += input0_d1_stride;
-                input1_element += input1_d1_stride;
+        // 2. Apply forced swap (Less/LessOrEqual) or normalize 1_n -> n_1 for commutative ops.
+        const bool do_swap = force_swap || (commutative && masks[M - 1] == 2);
+        if (do_swap) {
+            std::swap(in0_ptr, in1_ptr);
+            std::swap(in0_exp, in1_exp);
+            for (int k = 0; k < M; ++k) {
+                const uint8_t m = masks[k];
+                masks[k] = static_cast<uint8_t>(((m & 1) << 1) | ((m >> 1) & 1));
             }
-            input0_element += input0_d2_stride;
-            input1_element += input1_d2_stride;
         }
-        input0_element += input0_d3_stride;
-        input1_element += input1_d3_stride;
-    }
-}
-template void elemwise_loop_4d(elemwiseArgsType<int8_t> *args, ImplFunc_t<int8_t, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_4d(elemwiseArgsType<int16_t> *args, ImplFunc_t<int16_t, int16_t, int16_t> elemwise_func);
-template void elemwise_loop_4d(elemwiseArgsType<float> *args, ImplFunc_t<float, float, float> elemwise_func);
-template void elemwise_loop_4d(elemwiseArgsType<int8_t, bool> *args, ImplFunc_t<bool, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_4d(elemwiseArgsType<int16_t, bool> *args, ImplFunc_t<bool, int16_t, int16_t> elemwise_func);
 
-// 3D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t>
-void elemwise_loop_3d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func)
-{
-    out_feature_t *output_element = args->output_element;
-    in_feature_t *input0_element = args->input0_element;
-    in_feature_t *input1_element = args->input1_element;
-    int output_d0 = args->output_d0;
-    int input0_d1_stride = args->input0_d1_stride;
-    int input1_d1_stride = args->input1_d1_stride;
-    int input0_d2_stride = args->input0_d2_stride;
-    int input1_d2_stride = args->input1_d2_stride;
-
-    for (int d2 = 0; d2 < args->output_d2; d2++) {
-        for (int d1 = 0; d1 < args->output_d1; d1++) {
-            elemwise_func(output_element, input0_element, input1_element, args);
-            // for (int d0 = 1; d0 < output_d0; d0++) {
-            //     printf("output_element[%d] = %d\n", d0, output_element[d0]);
-            // }
-            output_element += output_d0;
-            input0_element += input0_d1_stride;
-            input1_element += input1_d1_stride;
+        const int in_bytes = static_cast<int>(input0->get_dtype_bytes());
+        const int out_bytes = static_cast<int>(output->get_dtype_bytes());
+        if (in_bytes <= 0 || out_bytes <= 0) {
+            ESP_LOGE("Element-wise", "Invalid tensor byte width (in=%d, out=%d)", in_bytes, out_bytes);
+            return false;
         }
-        input0_element += input0_d2_stride;
-        input1_element += input1_d2_stride;
+
+        args.output_element = output->get_element_ptr();
+        args.input0_element = in0_ptr;
+        args.input1_element = in1_ptr;
+
+        const int d0 = out_dims[M - 1];
+        const uint8_t m_last = masks[M - 1];
+        args.output_d0 = d0;
+        args.input0_d0 = (m_last & 1) ? d0 : 1;
+        args.input1_d0 = (m_last & 2) ? d0 : 1;
+        args.out_stride = d0 * out_bytes;
+
+        if (M == 1) {
+            args.rows = 1;
+            args.in0_stride = 0;
+            args.in1_stride = 0;
+            args.outer_dims = 0;
+        } else {
+            int s0[kMaxElemwiseOuterDims + 2];
+            int s1[kMaxElemwiseOuterDims + 2];
+            int p0 = 1;
+            int p1 = 1;
+            for (int k = M - 1; k >= 0; --k) {
+                const int o = out_dims[k];
+                const uint8_t mk = masks[k];
+                s0[k] = (mk & 1) ? p0 : 0;
+                s1[k] = (mk & 2) ? p1 : 0;
+                if (mk & 1) {
+                    p0 *= o;
+                }
+                if (mk & 2) {
+                    p1 *= o;
+                }
+            }
+
+            args.rows = out_dims[M - 2];
+            args.in0_stride = s0[M - 2] * in_bytes;
+            args.in1_stride = s1[M - 2] * in_bytes;
+            args.outer_dims = outer_dims;
+            if (outer_dims > 0) {
+                const int32_t rows_m1_s0 = (args.rows - 1) * args.in0_stride;
+                const int32_t rows_m1_s1 = (args.rows - 1) * args.in1_stride;
+                for (int d = 0; d < outer_dims; ++d) {
+                    const int k = M - 3 - d; // innermost Odometer dim first
+                    const int32_t shape_d = out_dims[k];
+                    const int32_t raw_s0 = s0[k] * in_bytes;
+                    const int32_t raw_s1 = s1[k] * in_bytes;
+                    args.out_shape[d] = shape_d;
+                    args.odo_in0_stride[d] = raw_s0 - rows_m1_s0;
+                    args.odo_in1_stride[d] = raw_s1 - rows_m1_s1;
+                    args.odo_in0_rewind[d] = raw_s0 * (shape_d - 1);
+                    args.odo_in1_rewind[d] = raw_s1 * (shape_d - 1);
+                }
+            }
+        }
+
+        // Inner SIMD kernel parameters (in_bytes is 1, 2, or 4 -> VLEN = 16, 8, or 4)
+        const int u_shift = (in_bytes == 1) ? 4 : ((in_bytes == 2) ? 3 : 2);
+        args.c_div_x = d0 >> u_shift;
+        args.c_remainder = (d0 & ((1 << u_shift) - 1)) * in_bytes;
+
+        args.input0_exp = in0_exp;
+        args.input1_exp = in1_exp;
+        args.output_exp = output->exponent;
+        const int64_t raw_mul_shift = static_cast<int64_t>(args.output_exp) - in0_exp - in1_exp;
+        args.mul_shift = (raw_mul_shift > INT32_MAX)
+            ? INT32_MAX
+            : ((raw_mul_shift < INT32_MIN) ? INT32_MIN : static_cast<int32_t>(raw_mul_shift));
+        args.input0_scale = 0.0f;
+        args.input1_scale = 0.0f;
+        args.output_rescale = 0.0f;
+        args.table = nullptr;
+
+        ElemwiseBcast bcast = ElemwiseBcast::_NN;
+        if (args.input1_d0 == 1) {
+            bcast = ElemwiseBcast::_N1;
+        } else if (args.input0_d0 == 1) {
+            bcast = ElemwiseBcast::_1N;
+        }
+
+        args.bcast = bcast;
+        args.in_dtype = input0->dtype;
+        args.out_dtype = output->dtype;
+        return true;
     }
-}
-template void elemwise_loop_3d(elemwiseArgsType<int8_t> *args, ImplFunc_t<int8_t, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_3d(elemwiseArgsType<int16_t> *args, ImplFunc_t<int16_t, int16_t, int16_t> elemwise_func);
-template void elemwise_loop_3d(elemwiseArgsType<float> *args, ImplFunc_t<float, float, float> elemwise_func);
-template void elemwise_loop_3d(elemwiseArgsType<int8_t, bool> *args, ImplFunc_t<bool, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_3d(elemwiseArgsType<int16_t, bool> *args, ImplFunc_t<bool, int16_t, int16_t> elemwise_func);
 
-// 2D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t>
-void elemwise_loop_2d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func)
-{
-    out_feature_t *output_element = args->output_element;
-    in_feature_t *input0_element = args->input0_element;
-    in_feature_t *input1_element = args->input1_element;
-    int output_d0 = args->output_d0;
-    int input0_d1_stride = args->input0_d1_stride;
-    int input1_d1_stride = args->input1_d1_stride;
-
-    for (int d1 = 0; d1 < args->output_d1; d1++) {
-        elemwise_func(output_element, input0_element, input1_element, args);
-        // for (int d0 = 1; d0 < output_d0; d0++) {
-        //     printf("output_element[%d] = %d\n", d0, output_element[d0]);
-        // }
-        output_element += output_d0;
-        input0_element += input0_d1_stride;
-        input1_element += input1_d1_stride;
+    // Normalize quantized Mul shift (output_exp - input0_exp - input1_exp):
+    //  - Returns true when output is mathematically guaranteed to be all zeros
+    //    (s8: shift >= 16, s16: shift >= 32; |in0 * in1| / 2^shift <= 0.25 < 0.5 under both HALF_UP and HALF_EVEN),
+    //    allowing Mul::operator() to zero-fill directly and skip kernel dispatch / dual-core IPC.
+    //  - Otherwise clamps negative shifts to the exact saturation floor (-7 for s8, -15 for s16),
+    //    bounding mul_shift to [-7, 15] (s8) / [-15, 31] (s16) so PIE SRCMB never wraps.
+    static bool normalize_mul_shift(ElemwiseArgs &args)
+    {
+        if (args.in_dtype != DATA_TYPE_INT8 && args.in_dtype != DATA_TYPE_INT16) {
+            return false;
+        }
+        const int64_t raw_shift = static_cast<int64_t>(args.output_exp) - args.input0_exp - args.input1_exp;
+        const int zero_shift = (args.in_dtype == DATA_TYPE_INT8) ? 16 : 32;
+        if (raw_shift >= zero_shift) {
+            return true;
+        }
+        const int min_shift = (args.in_dtype == DATA_TYPE_INT8) ? -7 : -15;
+        args.mul_shift = (raw_shift < min_shift) ? min_shift : static_cast<int32_t>(raw_shift);
+        return false;
     }
-}
-template void elemwise_loop_2d(elemwiseArgsType<int8_t> *args, ImplFunc_t<int8_t, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_2d(elemwiseArgsType<int16_t> *args, ImplFunc_t<int16_t, int16_t, int16_t> elemwise_func);
-template void elemwise_loop_2d(elemwiseArgsType<float> *args, ImplFunc_t<float, float, float> elemwise_func);
-template void elemwise_loop_2d(elemwiseArgsType<int8_t, bool> *args, ImplFunc_t<bool, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_2d(elemwiseArgsType<int16_t, bool> *args, ImplFunc_t<bool, int16_t, int16_t> elemwise_func);
 
-// 1D loop for element-wise op
-template <typename in_feature_t, typename out_feature_t>
-void elemwise_loop_1d(elemwiseArgsType<in_feature_t, out_feature_t> *args,
-                      ImplFunc_t<out_feature_t, in_feature_t, in_feature_t> elemwise_func)
+    static void zero_output(const ElemwiseArgs &args)
+    {
+        if (!args.output_element) {
+            return;
+        }
+        size_t total_rows = static_cast<size_t>(args.rows);
+        for (int d = 0; d < args.outer_dims; ++d) {
+            total_rows *= static_cast<size_t>(args.out_shape[d]);
+        }
+        std::memset(args.output_element, 0, total_rows * static_cast<size_t>(args.out_stride));
+    }
+
+    static bool fill_div_args(ElemwiseArgs &args,
+                              TensorBase *input0,
+                              TensorBase *input1,
+                              TensorBase *output,
+                              int8_t *&lut_data,
+                              uint32_t &lut_key)
+    {
+        if (!fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+            return false;
+        }
+        if (input0->dtype == DATA_TYPE_FLOAT) {
+            return true;
+        }
+
+        const int div_shift = args.output_exp - args.input0_exp + args.input1_exp;
+        args.output_rescale = dl::inv_pow2_f32(div_shift);
+
+        const bool is_1d = (args.outer_dims == 0 && args.rows == 1);
+        if (input0->dtype == DATA_TYPE_INT8 && is_1d && args.bcast != ElemwiseBcast::_NN) {
+            const int8_t scalar_val = (args.bcast == ElemwiseBcast::_1N)
+                ? static_cast<const int8_t *>(args.input0_element)[0]
+                : static_cast<const int8_t *>(args.input1_element)[0];
+            const int key_shift = DL_CLIP(div_shift, -128, 127);
+            const uint32_t new_key = (1u << 31) | (static_cast<uint32_t>(static_cast<uint8_t>(scalar_val)) << 16) |
+                (static_cast<uint32_t>(args.bcast) << 8) | static_cast<uint32_t>(static_cast<uint8_t>(key_shift));
+            if (!lut_data) {
+                lut_data = static_cast<int8_t *>(tool::malloc_aligned(256, MALLOC_CAP_DEFAULT));
+                lut_key = 0;
+            }
+            if (lut_data) {
+                if (lut_key != new_key) {
+                    fill_div_lut_s8(lut_data, &args);
+                    lut_key = new_key;
+                }
+                args.table = lut_data;
+            }
+        }
+        return true;
+    }
+
+    // --- Dual-core dispatch minimum work thresholds (effective input-lane bytes) ---
+
+    struct DualCoreThreshold {
+        int min_work;
+        int row_eq_bytes;
+        bool allow_psram;
+    };
+
+    static inline int pie_row_eq_bytes(const ElemwiseArgs &a)
+    {
+#if CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST
+        if (a.in_dtype == DATA_TYPE_FLOAT || (a.outer_dims == 0 && a.rows == 1)) {
+            return 0;
+        }
+        return (a.c_remainder != 0) ? 128 : 32;
+#else
+        (void)a;
+        return 0;
+#endif
+    }
+
+    static DualCoreThreshold default_dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+#if CONFIG_PIE_V2_BOOST
+        // ESP32-P4 (~21 us dispatch, 200 MHz HEX PSRAM):
+        //  - f32 scalar RV32F is compute-bound even in PSRAM (1.38x+ dual-core speedup).
+        //  - PIE integer ops saturate PSRAM on 1 core (1D -8.6%, 2D/3D -1..-3%), so gate PSRAM off.
+        //  - SRAM breakeven ~42-50 us: _NN -> 32 KB; _N1/_1N -> 64 KB.
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, true};
+        }
+        const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 32768 : 65536;
+        return {min_work, pie_row_eq_bytes(a), false};
+#elif CONFIG_PIE_V1_BOOST
+        // ESP32-S3 (~46 us dispatch, 80 MHz Octal PSRAM):
+        //  - Both PIE integer and f32 Add/Sub/Cmp/Logical saturate Octal PSRAM on 1 core -> gate PSRAM off.
+        //  - SRAM PIE s8 add finishes 64 KB in ~54 us (dual-core regresses to ~72 us),
+        //    so require 128 KB (_NN) / 192 KB (_N1/_1N) to clear the ~46 us IPC breakeven.
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, false};
+        }
+        const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 131072 : 196608;
+        return {min_work, pie_row_eq_bytes(a), false};
+#else
+        // ESP32 (pure C): compute-bound in both PSRAM and SRAM.
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, true};
+        }
+        return {2048 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#endif
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+
+    static DualCoreThreshold mul_dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+#if CONFIG_PIE_V2_BOOST
+        // ESP32-P4: f32 Mul (1.45x) and 2D broadcast quantized Mul (e.g. channel-broadcast, 1.38x;
+        // only 2 PSRAM streams + higher widening/shift arithmetic intensity) win in PSRAM,
+        // while 1D contiguous quantized Mul saturates PSRAM (-8.6%) and stays single-core.
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, true};
+        }
+        const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 24576 : 32768;
+        const bool is_2d_bcast = (a.outer_dims == 0 && a.rows > 1 && (a.in0_stride == 0 || a.in1_stride == 0));
+        return {min_work, pie_row_eq_bytes(a), is_2d_bcast};
+#elif CONFIG_PIE_V1_BOOST
+        // ESP32-S3: PSRAM Mul (both integer and f32) is Octal-PSRAM bandwidth-bound (-1%..-16.8%);
+        // SRAM quantized Mul (~7.3 ns/B) wins cleanly at 48 KB (_NN) / 64 KB (_N1).
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, false};
+        }
+        const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 49152 : 65536;
+        return {min_work, pie_row_eq_bytes(a), false};
+#else
+        if (a.in_dtype == DATA_TYPE_FLOAT) {
+            return {16384, 0, true};
+        }
+        return {2048 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#endif
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+
+    static DualCoreThreshold div_dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+#if CONFIG_PIE_V2_BOOST
+        return {(a.bcast != ElemwiseBcast::_N1 && a.table == nullptr) ? 1024 : 8192, 0, true};
+#elif CONFIG_PIE_V1_BOOST
+        return {(a.bcast != ElemwiseBcast::_N1 && a.table == nullptr) ? 1024 : 16384, 0, true};
+#else
+        return {(a.bcast != ElemwiseBcast::_N1 && a.table == nullptr) ? 1024 : 4096, 0, true};
+#endif
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+
+    static DualCoreThreshold pow_dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+        return {64 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+
+    static DualCoreThreshold mod_dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+        return {512 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+
+    // --- Kernel selection & single/dual-core execution ---
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    static __attribute__((noinline)) void dispatch(elemwise_select_fn_t select_fn,
+                                                   ElemwiseArgs &args,
+                                                   runtime_mode_t mode,
+                                                   DualCoreThreshold threshold)
+    {
+        elemwise_kernel_fn_t fn = select_fn(args);
+        if (!fn) {
+            return;
+        }
+        if (!try_dispatch_dual_core(fn, args, mode, threshold)) {
+            fn(&args);
+        }
+    }
+#else
+    static void dispatch(elemwise_select_fn_t select_fn,
+                         ElemwiseArgs &args,
+                         runtime_mode_t mode,
+                         DualCoreThreshold threshold)
+    {
+        (void)mode;
+        (void)threshold;
+        elemwise_kernel_fn_t fn = select_fn(args);
+        if (!fn) {
+            return;
+        }
+        fn(&args);
+    }
+#endif
+
+private:
+    static void fill_div_lut_s8(int8_t table[256], const ElemwiseArgs *args)
+    {
+        const int8_t *input0 = static_cast<const int8_t *>(args->input0_element);
+        const int8_t *input1 = static_cast<const int8_t *>(args->input1_element);
+        const float rescale = args->output_rescale;
+
+        if (args->bcast == ElemwiseBcast::_1N) {
+            const int8_t a0 = input0[0];
+            if (a0 == 0) {
+                std::memset(table, 0, 256);
+                return;
+            }
+            const float input0_float = a0 * rescale;
+            const int8_t inf_val = (a0 > 0) ? 127 : -128;
+            for (int32_t i = -128; i <= 127; i++) {
+                if (i == 0) {
+                    table[i + 128] = inf_val;
+                } else {
+                    table[i + 128] = tool::round_and_saturate<int8_t>(input0_float / i);
+                }
+            }
+        } else {
+            const int8_t b = input1[0];
+            if (b == 0) {
+                for (int32_t i = -128; i <= 127; i++) {
+                    table[i + 128] = (i == 0) ? 0 : ((i > 0) ? 127 : -128);
+                }
+                return;
+            }
+            const float scale = rescale / b;
+            for (int32_t i = -128; i <= 127; i++) {
+                if (i == 0) {
+                    table[i + 128] = 0;
+                } else {
+                    table[i + 128] = tool::round_and_saturate<int8_t>(i * scale);
+                }
+            }
+        }
+    }
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    static bool try_split_args(const ElemwiseArgs &src, ElemwiseArgs tasks[2], int total_out_bytes)
+    {
+        // Strategy A: 1D contiguous tensor (outer_dims == 0 && rows == 1) -> split output_d0 aligned to 16 elements.
+        if (src.outer_dims == 0 && src.rows == 1) {
+            const int d0_0 = (src.output_d0 / 2) & ~15;
+            const int d0_1 = src.output_d0 - d0_0;
+            if (d0_0 <= 0 || d0_1 <= 0) {
+                return false;
+            }
+
+            const int in_bytes = static_cast<int>(dtype_sizeof(src.in_dtype));
+            const int out_bytes = static_cast<int>(dtype_sizeof(src.out_dtype));
+            const int u_shift = (in_bytes == 1) ? 4 : ((in_bytes == 2) ? 3 : 2);
+            const int u_mask = (1 << u_shift) - 1;
+
+            ElemwiseArgs &t0 = tasks[0];
+            ElemwiseArgs &t1 = tasks[1];
+            t0 = src;
+            t1 = src;
+
+            t1.output_d0 = d0_1;
+            t1.c_div_x = d0_1 >> u_shift;
+            t1.c_remainder = (d0_1 & u_mask) * in_bytes;
+            t1.out_stride = d0_1 * out_bytes;
+            t1.output_element = static_cast<uint8_t *>(src.output_element) + d0_0 * out_bytes;
+            if (src.input0_d0 > 1) {
+                t1.input0_d0 = d0_1;
+                t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + d0_0 * in_bytes;
+            }
+            if (src.input1_d0 > 1) {
+                t1.input1_d0 = d0_1;
+                t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + d0_0 * in_bytes;
+            }
+
+            t0.output_d0 = d0_0;
+            t0.c_div_x = d0_0 >> u_shift;
+            t0.c_remainder = 0;
+            t0.out_stride = d0_0 * out_bytes;
+            if (src.input0_d0 > 1) {
+                t0.input0_d0 = d0_0;
+            }
+            if (src.input1_d0 > 1) {
+                t0.input1_d0 = d0_0;
+            }
+            return true;
+        }
+
+        // Strategy B: 2D tensor (outer_dims == 0 && rows > 1) -> split rows evenly.
+        // All unaligned PIE/C kernels are zero-RMW (exact byte stores), and aligned PIE kernels
+        // already guarantee 16B (or 8B for s16->bool) row strides, so arbitrary row splits are safe.
+        if (src.outer_dims == 0) {
+            const int half = src.rows / 2;
+            if (half <= 0 || half >= src.rows) {
+                return false;
+            }
+
+            ElemwiseArgs &t0 = tasks[0];
+            ElemwiseArgs &t1 = tasks[1];
+            t0 = src;
+            t1 = src;
+            t1.rows = src.rows - half;
+            t1.output_element = static_cast<uint8_t *>(src.output_element) + half * src.out_stride;
+            t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + half * src.in0_stride;
+            t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + half * src.in1_stride;
+
+            t0.rows = half;
+            return true;
+        }
+
+        // Strategy C: 3D+ Odometer tensor (outer_dims >= 1) -> split outermost Odometer dim (top = outer_dims - 1).
+        const int top = src.outer_dims - 1;
+        const int half = src.out_shape[top] / 2;
+        if (half <= 0 || half >= src.out_shape[top]) {
+            return false;
+        }
+
+        const int inner_out_bytes = total_out_bytes / src.out_shape[top];
+        const int32_t raw_s0_top = src.odo_in0_stride[top] + (src.rows - 1) * src.in0_stride;
+        const int32_t raw_s1_top = src.odo_in1_stride[top] + (src.rows - 1) * src.in1_stride;
+
+        ElemwiseArgs &t0 = tasks[0];
+        ElemwiseArgs &t1 = tasks[1];
+        t0 = src;
+        t1 = src;
+        t1.out_shape[top] = src.out_shape[top] - half;
+        t1.output_element = static_cast<uint8_t *>(src.output_element) + half * inner_out_bytes;
+        t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + half * raw_s0_top;
+        t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + half * raw_s1_top;
+
+        t0.out_shape[top] = half;
+        return true;
+    }
+
+    static __attribute__((noinline)) bool split_and_dispatch_dual_core(elemwise_kernel_fn_t fn,
+                                                                       const ElemwiseArgs &args,
+                                                                       int total_out_bytes)
+    {
+        ElemwiseArgs tasks[2];
+        if (!try_split_args(args, tasks, total_out_bytes)) {
+            return false;
+        }
+        forward_dual_core(fn, &tasks[0], &tasks[1]);
+        return true;
+    }
+
+    static inline bool is_streaming_psram(const ElemwiseArgs &a)
+    {
+        if (esp_ptr_external_ram(a.output_element)) {
+            return true;
+        }
+        const bool is_1d = (a.outer_dims == 0 && a.rows == 1);
+        if (esp_ptr_external_ram(a.input0_element) &&
+            (is_1d ? (a.input0_d0 > 1) : (a.in0_stride != 0 || a.outer_dims > 0))) {
+            return true;
+        }
+        if (esp_ptr_external_ram(a.input1_element) &&
+            (is_1d ? (a.input1_d0 > 1) : (a.in1_stride != 0 || a.outer_dims > 0))) {
+            return true;
+        }
+        return false;
+    }
+
+    static bool try_dispatch_dual_core(elemwise_kernel_fn_t fn,
+                                       const ElemwiseArgs &args,
+                                       runtime_mode_t mode,
+                                       DualCoreThreshold threshold)
+    {
+        if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
+            return false;
+        }
+        if (mode == RUNTIME_MODE_AUTO) {
+            if (!threshold.allow_psram && is_streaming_psram(args)) {
+                return false;
+            }
+            // Guard against severe 33%/67% load imbalance when splitting a dim of length 3.
+            const int split_dim =
+                (args.outer_dims > 0) ? args.out_shape[args.outer_dims - 1] : ((args.rows > 1) ? args.rows : 0);
+            if (split_dim == 3) {
+                return false;
+            }
+        }
+        int64_t total_rows = args.rows;
+        for (int d = 0; d < args.outer_dims; ++d) {
+            total_rows *= args.out_shape[d];
+        }
+        const int64_t total_out_bytes = total_rows * args.out_stride;
+        if (mode == RUNTIME_MODE_AUTO) {
+            const int64_t total_in_bytes =
+                total_rows * args.output_d0 * static_cast<int64_t>(dtype_sizeof(args.in_dtype));
+            const int64_t work_bytes = total_in_bytes + total_rows * threshold.row_eq_bytes;
+            if (work_bytes < threshold.min_work) {
+                return false;
+            }
+        }
+        return split_and_dispatch_dual_core(fn, args, static_cast<int>(total_out_bytes));
+    }
+#endif
+};
+
+} // namespace
+
+/* ==========================================================================
+ * Shared Elementwise Runtime Checks
+ * ========================================================================== */
+
+bool ElemwiseContract::check_same_quant_exponent(const char *op_name,
+                                                 const TensorBase *const *inputs,
+                                                 size_t num_inputs,
+                                                 const TensorBase *output)
 {
-    out_feature_t *output_element = args->output_element;
-    in_feature_t *input0_element = args->input0_element;
-    in_feature_t *input1_element = args->input1_element;
-    elemwise_func(output_element, input0_element, input1_element, args);
+    if (!output || (output->dtype != DATA_TYPE_INT8 && output->dtype != DATA_TYPE_INT16)) {
+        return true;
+    }
+    if (!output->exponent.is_valid() || output->exponent.is_per_channel()) {
+        ESP_LOGE(op_name,
+                 "%s requires matching per-tensor exponents for quantized tensors (out=%d)",
+                 op_name,
+                 static_cast<int>(output->exponent));
+        return false;
+    }
+    const int out_exp = static_cast<int>(output->exponent);
+    for (size_t i = 0; i < num_inputs; ++i) {
+        const TensorBase *in = inputs[i];
+        if (!in || !in->exponent.is_valid() || in->exponent.is_per_channel() ||
+            static_cast<int>(in->exponent) != out_exp) {
+            ESP_LOGE(op_name,
+                     "%s requires matching per-tensor exponents for quantized tensors (in[%d]=%d, out=%d)",
+                     op_name,
+                     static_cast<int>(i),
+                     in ? static_cast<int>(in->exponent) : 0,
+                     out_exp);
+            return false;
+        }
+    }
+    return true;
 }
-template void elemwise_loop_1d(elemwiseArgsType<int8_t> *args, ImplFunc_t<int8_t, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_1d(elemwiseArgsType<int16_t> *args, ImplFunc_t<int16_t, int16_t, int16_t> elemwise_func);
-template void elemwise_loop_1d(elemwiseArgsType<float> *args, ImplFunc_t<float, float, float> elemwise_func);
-template void elemwise_loop_1d(elemwiseArgsType<int8_t, bool> *args, ImplFunc_t<bool, int8_t, int8_t> elemwise_func);
-template void elemwise_loop_1d(elemwiseArgsType<int16_t, bool> *args, ImplFunc_t<bool, int16_t, int16_t> elemwise_func);
+
+/* ==========================================================================
+ * Per-Operator Base Executors (16 classes)
+ * ========================================================================== */
+
+void Add::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&add_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Sub::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&sub_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Mul::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    if (ElemwiseCore::normalize_mul_shift(args)) {
+        ElemwiseCore::zero_output(args);
+        return;
+    }
+    ElemwiseCore::dispatch(&mul_select_kernel, args, mode, ElemwiseCore::mul_dual_core_threshold(args));
+}
+
+Div::~Div()
+{
+    reset_cache();
+}
+
+Div::Div(Div &&other) noexcept : m_lut_data(other.m_lut_data), m_lut_key(other.m_lut_key)
+{
+    other.m_lut_data = nullptr;
+    other.m_lut_key = 0;
+}
+
+Div &Div::operator=(Div &&other) noexcept
+{
+    if (this != &other) {
+        reset_cache();
+        m_lut_data = other.m_lut_data;
+        m_lut_key = other.m_lut_key;
+        other.m_lut_data = nullptr;
+        other.m_lut_key = 0;
+    }
+    return *this;
+}
+
+void Div::reset_cache() noexcept
+{
+    if (m_lut_data) {
+        heap_caps_free(m_lut_data);
+        m_lut_data = nullptr;
+    }
+    m_lut_key = 0;
+}
+
+void Div::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_div_args(args, input0, input1, output, m_lut_data, m_lut_key)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&div_select_kernel, args, mode, ElemwiseCore::div_dual_core_threshold(args));
+}
+
+void Pow::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&pow_select_kernel, args, mode, ElemwiseCore::pow_dual_core_threshold(args));
+}
+
+void Mod::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&mod_select_kernel, args, mode, ElemwiseCore::mod_dual_core_threshold(args));
+}
+
+void Min::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    const TensorBase *inputs[2] = {input0, input1};
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output) ||
+        !ElemwiseContract::check_same_quant_exponent(op_name(), inputs, 2, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&min_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Max::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    const TensorBase *inputs[2] = {input0, input1};
+    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output) ||
+        !ElemwiseContract::check_same_quant_exponent(op_name(), inputs, 2, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&max_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Equal::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Greater::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&greater_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void GreaterOrEqual::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(
+        &greater_or_equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Less::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&greater_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void LessOrEqual::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
+        return;
+    }
+    ElemwiseCore::dispatch(
+        &greater_or_equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void And::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&and_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Or::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&or_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
+
+void Xor::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    ElemwiseCore::dispatch(&xor_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+}
 
 } // namespace base
 } // namespace dl

@@ -54,15 +54,7 @@ TensorInfo::TensorInfo(std::string &name,
         }
     }
 
-    if (dtype == DATA_TYPE_FLOAT || dtype == DATA_TYPE_INT32 || dtype == DATA_TYPE_UINT32) {
-        bytes *= 4;
-    } else if (dtype == DATA_TYPE_UINT8 || dtype == DATA_TYPE_INT8) {
-        bytes *= 1;
-    } else if (dtype == DATA_TYPE_UINT16 || dtype == DATA_TYPE_INT16) {
-        bytes *= 2;
-    } else if (dtype == DATA_TYPE_DOUBLE || dtype == DATA_TYPE_INT64 || dtype == DATA_TYPE_UINT64) {
-        bytes *= 8;
-    }
+    bytes *= dtype_sizeof(dtype);
     set_size(bytes);
 }
 

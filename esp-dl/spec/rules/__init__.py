@@ -4,6 +4,6 @@
 
 from __future__ import annotations
 
-from . import conv
+from . import conv, elemwise
 
-__all__ = ["conv"]
+__all__ = ["conv", "elemwise"]

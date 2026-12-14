@@ -9,8 +9,8 @@ By default, ESP-DL registers all operator modules and links all operator kernels
 
    The compile-time stripping specification is currently at the ``0.1`` preview stage:
 
-   - **Module-level stripping** (``dl_module_includes.inc`` / ``dl_module_register.inc``) covers all operator modules.
-   - **Fine-grained kernel-level stripping** (table-driven ``dl_conv_select.inc`` and future select tables) currently covers ``Conv`` / ``Gemm`` / ``MatMul`` (the ``conv`` base layer). Support will gradually expand to additional operators.
+   - **Module-level stripping** (``dl_module_register.inc``) covers all operator modules.
+   - **Fine-grained kernel-level stripping** (table-driven ``select/dl_<op>_select.inc`` tables) currently covers ``Conv`` / ``Gemm`` / ``MatMul`` (the ``conv`` base layer) and 16 binary elementwise operators (``add``, ``sub``, ``mul``, ``div``, ``pow``, ``mod``, ``equal``, ``greater``, ``greater_or_equal``, ``less``, ``less_or_equal``, ``and``, ``or``, ``xor``, ``min``, ``max`` base layers). Support will gradually expand to additional operators.
 
 .. contents::
    :local:
@@ -32,8 +32,8 @@ Compile-time stripping uses a **two-phase declarative pipeline**:
    - ``esp-dl/spec/generate.py``: generates the following artifacts under the ``esp-dl`` build directory (typically ``build/esp-idf/esp-dl/`` or ``build/esp-idf/espressif__esp-dl/``):
 
      - ``dl_compile_req.yml``: the final effective merged requirement manifest for this build (useful for auditing and troubleshooting).
-     - ``dl_module_includes.inc`` and ``dl_module_register.inc``: header includes and deserialization registrations for only the required operators.
-     - ``dl_conv_select.inc``: lookup table rows for only the required convolution kernels.
+     - ``dl_module_register.inc``: deserialization registrations for only the required operators.
+     - ``select/dl_<op>_select.inc`` (e.g., ``select/dl_conv_select.inc``, ``select/dl_add_select.inc``, ...): lookup table rows for only the required base-layer kernels.
 
    During linking, unreferenced C++ operators and assembly kernels in their per-symbol sections are automatically garbage-collected by the linker.
 
@@ -311,7 +311,7 @@ Field Semantics and Validation Rules
    * - Unknown key check
      - Module entries accept only ``register`` and ``kernels``. Any typo or unrecognized key causes configuration to fail immediately, preventing silent fallback to the full table.
    * - ``bases.<base>``
-     - Directly appends kernels to a table-driven base layer (currently ``conv``) without registering any ``Module``. Accepts ``all``, ``null``, ``[]``, or an explicit kernel list.
+     - Directly appends kernels to a table-driven base layer (currently ``conv``, plus ``add``, ``sub``, ``mul``, ``div``, ``pow``, ``mod``, ``equal``, ``greater``, ``greater_or_equal``, ``less``, ``less_or_equal``, ``and``, ``or``, ``xor``, ``min``, ``max``) without registering any ``Module``. Accepts ``all``, ``null``, ``[]``, or an explicit kernel list.
 
 CMake API Reference
 -------------------
@@ -340,20 +340,23 @@ Troubleshooting & FAQ
    - **Cause**: Model deserialization encountered an operator not registered in the generated ``dl_module_register.inc``.
    - **Fix**: Inspect ``build/esp-idf/<esp-dl>/dl_compile_req.yml`` to check whether a ``.espdl`` model was omitted or whether a handwritten ``.req.yml`` set ``register: false`` for that operator.
 
-3. **Runtime error:** ``no Conv kernel for packed key 0x....``
+3. **Runtime error:** ``no <Op> kernel for packed key 0x....`` (e.g., ``Conv``, ``Add``)
 
-   - **Cause**: Executing ``Conv`` / ``Gemm`` / ``MatMul`` requested a kernel key not present in the generated ``dl_conv_select.inc``.
+   - **Cause**: A table-driven operator requested a kernel key not present in the generated ``select/dl_<op>_select.inc``.
    - **Fix**:
 
-     - If you invoke ``dl::base::Conv`` or handwritten C++ ``dl::module::Conv`` directly (without a corresponding ``.espdl``), add the required ``bases.conv`` or ``modules.Conv`` entries to a ``.req.yml`` file and register it with ``esp_dl_strip_add(...)``.
+     - If you invoke ``dl::base::*`` or handwritten C++ ``dl::module::*`` directly (without a corresponding ``.espdl``), add the required ``bases.<base>`` or ``modules.<Op>`` entries to a ``.req.yml`` file and register it with ``esp_dl_strip_add(...)``.
+     - If you override tensor shapes at runtime via ``Model(..., input_shapes)`` such that alignment or broadcast pattern changes, declare the extra required kernels (or ``bases.<base>: all``) in a ``.req.yml`` file, since compile-time stripping only retains kernels needed by the static shapes stored in ``.espdl``.
+     - Elementwise compile-time stripping assumes standard 16-byte aligned model tensors (FlatBuffers ``force_align: 16`` parameters and ``MemoryManager`` 16-byte aligned arena buffers). If your application passes unaligned custom buffers into a stripped build, runtime will fall back to the ``_unaligned`` kernel key (``c_align=0``); declare that kernel explicitly (or set ``bases.<op>: all``) in a ``.req.yml`` file.
      - If a model was replaced or re-quantized, re-run ``idf.py build`` (CMake automatically reconfigures when a declared ``.espdl`` changes; if you use an offline ``.req.yml``, re-run ``spec/resolve.py`` and, if applicable, ``spec/merge.py``).
 
 4. **Is it an error if** ``MatMul`` **or other operators show** ``kernels: []`` **in the generated** ``.req.yml`` **?**
 
-   - **No.** ``kernels: []`` is expected in two cases:
+   - **No.** ``kernels: []`` is expected in three cases:
 
      - The operator has no table-driven kernel selection table (e.g., ``Relu``, ``Softmax``, ``Reshape``).
      - An S8/S16 ``MatMul`` node uses the ``input1_layout=native_kn`` native path instead of the quantized Conv 1x1 lookup table, so no Conv kernels need to be pulled in.
+     - A single-input variadic ``Min`` or ``Max`` node only copies its input via ``TensorBase::assign`` without invoking any elementwise kernel.
 
 5. **Warning when resolving legacy** ``.espdl`` **files:** ``WARNING: ... model has no 'targets'/'target' metadata``
 

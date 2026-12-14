@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dl_base_mul2d.hpp"
 #include "dl_module_base.hpp"
 
 namespace dl {

@@ -4,29 +4,34 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from .rules.conv import OP_TYPES as CONV_OP_TYPES
 from .rules.conv import conv_legal_kernels
+from .rules.elemwise import (
+    BASE_NAME_TO_OP as ELEMWISE_BASE_NAME_TO_OP,
+    BASE_NAMES as ELEMWISE_BASE_NAMES,
+    OP_TO_BASE_NAME as ELEMWISE_OP_TO_BASE_NAME,
+    OP_TYPES as ELEMWISE_OP_TYPES,
+    elemwise_legal_kernels,
+)
 
-# Table-driven Base families corresponding 1-to-1 with dl_<base>_select.inc.
-ALL_BASES: tuple[str, ...] = ("conv",)
+# Generated dl_<name>_select.inc families (1-to-1 with tools/host_test/strip_cases/<name>.py).
+ALL_SELECT_TABLES: tuple[str, ...] = (
+    "conv",
+    "elemwise",
+)
 
-# All 75 legal dl::module::<ModuleName> operators.
+# Table-driven Base operators aligned 1-to-1 with dl::base::<Op> classes.
+ALL_BASES: tuple[str, ...] = (
+    "conv",
+    *ELEMWISE_BASE_NAMES,
+)
+
+# All 80 legal dl::module::<ModuleName> operators.
 ALL_MODULES: tuple[str, ...] = (
     *CONV_OP_TYPES,
-    "Add",
-    "Sub",
-    "Mul",
-    "Div",
-    "Pow",
-    "Mod",
-    "Greater",
-    "GreaterOrEqual",
-    "Equal",
-    "Less",
-    "LessOrEqual",
+    *ELEMWISE_OP_TYPES,
     "Relu",
     "LeakyRelu",
     "PRelu",
@@ -93,34 +98,15 @@ ALL_MODULES: tuple[str, ...] = (
 MODULE_SET: frozenset[str] = frozenset(ALL_MODULES)
 BASE_SET: frozenset[str] = frozenset(ALL_BASES)
 
-_SPECIAL_MODULE_HEADERS: dict[str, str] = {
-    "MatMul": "dl_module_matmul.hpp",
-    "PRelu": "dl_module_prelu.hpp",
-    "Gelu": "dl_module_lut.hpp",
-    "LUT": "dl_module_lut.hpp",
-    "QuantizeLinear": "dl_module_requantize_linear.hpp",
-    "DequantizeLinear": "dl_module_requantize_linear.hpp",
-    "RequantizeLinear": "dl_module_requantize_linear.hpp",
-}
-
-
-def module_header(mod: str) -> str:
-    """Return the C++ header filename under dl/module/include/ for a module name."""
-    if mod not in MODULE_SET:
-        raise ValueError(f"Unknown module {mod!r}")
-    if mod in _SPECIAL_MODULE_HEADERS:
-        return _SPECIAL_MODULE_HEADERS[mod]
-    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", mod)
-    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s)
-    return f"dl_module_{s.lower()}.hpp"
-
 
 def module_base(mod: str) -> str | None:
-    """Return the table-driven base name for a module, or None if it has no .inc table."""
+    """Return the table-driven base operator name for a module, or None if it has no .inc table."""
     if mod not in MODULE_SET:
         raise ValueError(f"Unknown module {mod!r}")
     if mod in CONV_OP_TYPES:
         return "conv"
+    if mod in ELEMWISE_OP_TYPES:
+        return ELEMWISE_OP_TO_BASE_NAME[mod]
     return None
 
 
@@ -130,6 +116,8 @@ def module_legal_kernels(mod: str, idf_target: str) -> set[str]:
         raise ValueError(f"Unknown module {mod!r}")
     if mod in CONV_OP_TYPES:
         return conv_legal_kernels(idf_target, op=mod)
+    if mod in ELEMWISE_OP_TYPES:
+        return elemwise_legal_kernels(idf_target, op=mod)
     return set()
 
 
@@ -138,6 +126,8 @@ def base_legal_kernels(base_name: str, idf_target: str) -> set[str]:
     b = str(base_name).strip().lower()
     if b == "conv":
         return conv_legal_kernels(idf_target)
+    if b in ELEMWISE_BASE_NAME_TO_OP:
+        return elemwise_legal_kernels(idf_target, op=ELEMWISE_BASE_NAME_TO_OP[b])
     raise ValueError(
         f"Unknown base {base_name!r}; expected one of {', '.join(ALL_BASES)}"
     )

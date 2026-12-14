@@ -2,6 +2,8 @@
 
 #include "dl_define_private.hpp"
 #include "sdkconfig.h"
+#include <cstddef>
+#include <cstring>
 #include <stdint.h>
 #include <string>
 #include "soc/soc_caps.h"
@@ -73,12 +75,48 @@
 #define DL_LEFT_SHIFT(x, shift) (((shift) > 0) ? ((x) << (shift)) : ((x) >> -(shift)))
 #endif
 
+namespace dl {
+/**
+ * @brief Compute 2^exponent as an IEEE-754 float32 without 32-bit shift UB or float division.
+ *
+ * Exact for all normal exponents [-126, 127] and subnormal exponents [-149, -127].
+ * Underflows to 0.0f for exponent < -149, and saturates to FLT_MAX for exponent > 127
+ * so results remain finite under -ffast-math (-ffinite-math-only).
+ */
+inline float pow2_f32(int exponent)
+{
+    uint32_t bits;
+    if (__builtin_expect(exponent >= -126 && exponent <= 127, 1)) {
+        bits = static_cast<uint32_t>(exponent + 127) << 23;
+    } else if (exponent < -126) {
+        bits = (exponent < -149) ? 0u : (UINT32_C(1) << (exponent + 149));
+    } else {
+        bits = UINT32_C(0x7f7fffff);
+    }
+#if defined(__has_builtin) && __has_builtin(__builtin_bit_cast)
+    return __builtin_bit_cast(float, bits);
+#else
+    float out;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+#endif
+}
+
+/**
+ * @brief Compute 2^(-exponent) as an IEEE-754 float32 safely for all int values (including INT32_MIN).
+ */
+inline float inv_pow2_f32(int exponent)
+{
+    return (exponent <= -128) ? pow2_f32(128) : pow2_f32(-exponent);
+}
+} // namespace dl
+
 #ifndef DL_SCALE
-#define DL_SCALE(exponent) (((exponent) > 0) ? (1 << (exponent)) : ((float)1.0 / (1 << -(exponent))))
+#define DL_SCALE(exponent) (::dl::pow2_f32(static_cast<int>(exponent)))
 #endif
 
 #ifndef DL_RESCALE
-#define DL_RESCALE(exponent) (((exponent) > 0) ? ((float)1.0 / (1 << (exponent))) : (1 << -(exponent)))
+#define DL_RESCALE(exponent) (::dl::inv_pow2_f32(static_cast<int>(exponent)))
 #endif
 
 #define DL_QUANT8_MAX 127
@@ -100,6 +138,63 @@ typedef enum {
     QUANT_TYPE_SYMM_32BIT, /*!< symmetry 32bit quantization (per tensor) */
     QUANT_TYPE_SYMM_W8A16, /*!< symmetry mixed quantization: signed int8 weights, signed int16 activations */
 } quant_type_t;
+
+/**
+ * @brief The data type of esp-dl is same as flatbuffer's data type.
+ */
+typedef enum {
+    DATA_TYPE_UNDEFINED = 0,
+    DATA_TYPE_FLOAT = 1,
+    DATA_TYPE_UINT8 = 2,
+    DATA_TYPE_INT8 = 3,
+    DATA_TYPE_UINT16 = 4,
+    DATA_TYPE_INT16 = 5,
+    DATA_TYPE_INT32 = 6,
+    DATA_TYPE_INT64 = 7,
+    DATA_TYPE_STRING = 8,
+    DATA_TYPE_BOOL = 9,
+    DATA_TYPE_FLOAT16 = 10,
+    DATA_TYPE_DOUBLE = 11,
+    DATA_TYPE_UINT32 = 12,
+    DATA_TYPE_UINT64 = 13,
+    DATA_TYPE_MIN = DATA_TYPE_UNDEFINED,
+    DATA_TYPE_MAX = DATA_TYPE_UINT64
+} dtype_t;
+
+/**
+ * @brief Return the byte size of a tensor data type.
+ */
+inline constexpr size_t dtype_sizeof(dtype_t dtype)
+{
+    switch (dtype) {
+    case DATA_TYPE_FLOAT:
+        return sizeof(float);
+    case DATA_TYPE_INT8:
+        return sizeof(int8_t);
+    case DATA_TYPE_UINT8:
+        return sizeof(uint8_t);
+    case DATA_TYPE_INT16:
+        return sizeof(int16_t);
+    case DATA_TYPE_UINT16:
+        return sizeof(uint16_t);
+    case DATA_TYPE_INT32:
+        return sizeof(int32_t);
+    case DATA_TYPE_UINT32:
+        return sizeof(uint32_t);
+    case DATA_TYPE_INT64:
+        return sizeof(int64_t);
+    case DATA_TYPE_UINT64:
+        return sizeof(uint64_t);
+    case DATA_TYPE_BOOL:
+        return sizeof(bool);
+    case DATA_TYPE_DOUBLE:
+        return sizeof(double);
+    case DATA_TYPE_FLOAT16:
+        return 2;
+    default:
+        return 1;
+    }
+}
 
 typedef enum {
     Linear,    /*!< Linear */

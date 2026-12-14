@@ -1,10 +1,13 @@
 #pragma once
 
 #include "dl_define_private.hpp"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <string.h>
 #include <type_traits>
 
 #if DL_HOST_ROUND_HALF_EVEN || defined(HOST_TEST_FORCE_HALF_EVEN)
@@ -21,18 +24,64 @@ static inline size_t get_aligned_size(size_t n)
     return (n + 15) & ~size_t(15);
 }
 
+static inline void *malloc_aligned(size_t n, int)
+{
+    return std::malloc(n);
+}
+
 static inline void *calloc_aligned(size_t n, size_t s, int)
 {
     return std::calloc(n, s);
 }
 
-template <typename T, typename U>
-static inline void truncate(T &out, U in)
+static inline int round_half_up(float value)
 {
-    constexpr U lo = static_cast<U>(std::numeric_limits<T>::min());
-    constexpr U hi = static_cast<U>(std::numeric_limits<T>::max());
-    out = (in < lo) ? std::numeric_limits<T>::min() : ((in > hi) ? std::numeric_limits<T>::max() : static_cast<T>(in));
+    return static_cast<int>(std::floor(value + 0.5f));
 }
+
+static inline int round_half_even(float value)
+{
+    const float rounded = (value < 0.0f) ? (value - 0.5f) : (value + 0.5f);
+    int int_part = static_cast<int>(rounded);
+    if (std::fabs(rounded - static_cast<float>(int_part)) < 1e-6f) {
+        if ((int_part & 1) != 0) {
+            int_part += (value < 0.0f) ? 1 : -1;
+        }
+    }
+    return int_part;
+}
+
+template <typename T>
+static inline int round(T value)
+{
+#if CONFIG_ROUND_HALF_EVEN_ENABLED || DL_HOST_ROUND_HALF_EVEN
+    return round_half_even(static_cast<float>(value));
+#else
+    return round_half_up(static_cast<float>(value));
+#endif
+}
+
+template <typename U>
+static inline void truncate(int8_t &out, U in)
+{
+    constexpr U lo = static_cast<U>(std::numeric_limits<int8_t>::min());
+    constexpr U hi = static_cast<U>(std::numeric_limits<int8_t>::max());
+    out = (in < lo) ? std::numeric_limits<int8_t>::min()
+                    : ((in > hi) ? std::numeric_limits<int8_t>::max() : static_cast<int8_t>(in));
+}
+
+template <typename U>
+static inline void truncate(int16_t &out, U in)
+{
+    constexpr U lo = static_cast<U>(std::numeric_limits<int16_t>::min());
+    constexpr U hi = static_cast<U>(std::numeric_limits<int16_t>::max());
+    out = (in < lo) ? std::numeric_limits<int16_t>::min()
+                    : ((in > hi) ? std::numeric_limits<int16_t>::max() : static_cast<int16_t>(in));
+}
+
+#if __has_include("dl_tool_float_helpers.inc")
+#include "dl_tool_float_helpers.inc"
+#endif
 
 namespace detail {
 

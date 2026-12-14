@@ -505,7 +505,7 @@ def verify(tmp: pathlib.Path) -> None:
 
         out_dir = tdir / "gen"
         run_spec_generate_strip(target, req_yml, out_dir)
-        inc_path = out_dir / "dl_conv_select.inc"
+        inc_path = out_dir / "select" / "dl_conv_select.inc"
         stripped_rows, syms = parse_inc_symbols(inc_path)
         full_count = len(conv_rules(target))
         if len(stripped_rows) >= full_count:
@@ -552,6 +552,7 @@ def verify(tmp: pathlib.Path) -> None:
 #include "esp_log.h"
 #include <algorithm>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
