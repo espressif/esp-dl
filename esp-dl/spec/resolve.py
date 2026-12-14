@@ -224,8 +224,11 @@ def resolve_to_req(
 
     for ep, mt in ep_targets:
         if not mt:
+            # Keep this notice on stderr so stdout stays valid YAML when -o is
+            # omitted. Use "note:" (not "WARNING:") so CMake can forward it via
+            # message(STATUS) without tripping the CI warning gate.
             print(
-                f"WARNING: {ep}: model has no 'targets'/'target' metadata; "
+                f"note: {ep}: model has no 'targets'/'target' metadata; "
                 f"skipping target compatibility check for [{', '.join(req_targets)}]",
                 file=sys.stderr,
             )

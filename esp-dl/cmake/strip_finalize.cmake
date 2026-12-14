@@ -26,7 +26,14 @@ function(_esp_dl_run_cmd label)
     endif()
     string(STRIP "${_err}" _err_trimmed)
     if(_err_trimmed)
-        message(WARNING "${label}:\n${_err_trimmed}")
+        # resolve.py emits legacy-model notices as "note: ..." on stderr. Route
+        # those through STATUS so the CI warning gate does not treat them as
+        # compiler warnings; keep real stderr as WARNING.
+        if(_err_trimmed MATCHES "^note:")
+            message(STATUS "${label}:\n${_err_trimmed}")
+        else()
+            message(WARNING "${label}:\n${_err_trimmed}")
+        endif()
     endif()
 endfunction()
 

@@ -1,7 +1,7 @@
 [supported]: https://img.shields.io/badge/-supported-green "supported"
 
 | Chip     | ESP-IDF v5.5           |
-|----------|------------------------|
+| -------- | ---------------------- |
 | ESP32-P4 | ![alt text][supported] |
 
 # LTDETRv2-S Detect Example

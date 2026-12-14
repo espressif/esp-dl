@@ -26,6 +26,7 @@ static const char *TAG = "ltdetrv2";
 // PSRAM first, which takes seconds and leaves FATFS holding internal SRAM,
 // so the block measured here has shrunk by the time root_alloc runs (seen
 // as "Failed to alloc 52.00KB internal RAM, largest available 31.00KB").
+#if !CONFIG_LTDETRV2_MODEL_IN_SDCARD
 static int choose_max_internal_size()
 {
     const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
@@ -36,6 +37,7 @@ static int choose_max_internal_size()
     }
     return static_cast<int>(largest - kKeep);
 }
+#endif
 
 namespace ltdetrv2 {
 LTDETRv2::LTDETRv2(const char *model_name, float score_thr)

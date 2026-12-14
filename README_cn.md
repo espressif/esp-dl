@@ -57,7 +57,7 @@ ESP-DL 提供了加载、调试和运行 AI 模型的 API。该框架易于使�
 
 ESP-DL 基于 ESP-IDF 运行。有关如何获取 ESP-IDF 的详细说明，请参阅 [ESP-IDF 编程指南](https://idf.espressif.com)。
 
-> 请使用 [ESP-IDF](https://github.com/espressif/esp-idf) `release/v5.3` 或更高版本。
+> 请使用 [ESP-IDF](https://github.com/espressif/esp-idf) `release/v5.4` 或更高版本。
 
 - **ESP-PPQ**
 

@@ -1,8 +1,8 @@
 [supported]: https://img.shields.io/badge/-supported-green "supported"
 
-| Chip     | ESP-IDF v5.3           | ESP-IDF v5.4           |
-|----------|------------------------|------------------------|
-| ESP32-P4 | ![alt text][supported] | ![alt text][supported] |
+| Chip     | ESP-IDF v5.4           |
+| -------- | ---------------------- |
+| ESP32-P4 | ![alt text][supported] |
 
 # PP-OCRv6 Example
 

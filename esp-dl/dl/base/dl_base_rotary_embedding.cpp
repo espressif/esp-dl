@@ -322,8 +322,6 @@ void rope_rows_typed(const RopeArgs &args)
     if (simd_shape_ok) {
         dl_esp32p4_cfg_round(ROUND_MODE_HALF_EVEN);
     }
-#else
-    const bool simd_shape_ok = false;
 #endif
 
     int flat_token = args.token_start;
@@ -794,7 +792,9 @@ std::vector<RopeArgs> get_rotary_embedding_operation_args(TensorBase *y,
     }
 
     const int work_elements = x_elements;
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
     const bool can_split = token_count >= 2;
+#endif
     bool auto_dual = false;
 #if CONFIG_PIE_V2_BOOST
     const uintptr_t xy_base_bits = reinterpret_cast<uintptr_t>(x->data) | reinterpret_cast<uintptr_t>(y->data);

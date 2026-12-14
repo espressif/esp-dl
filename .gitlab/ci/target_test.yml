@@ -1,5 +1,4 @@
 variables:
-  DOCKER_TARGET_TEST_v5_3_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v5.3:1"
   DOCKER_TARGET_TEST_v5_5_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v5.5:2"
   DOCKER_TARGET_TEST_v6_0_ENV_IMAGE: "$CI_DOCKER_REGISTRY/target-test-env-v6.0:2"
   TEST_CASE_CONFIG: "tools/ops_test/config/op_cfg.toml"
@@ -99,12 +98,17 @@ test_espdl_ops:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+      - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+        TEST_MODEL: ["opset_5_0", "opset_5_1", "opset_5_2", "opset_5_3", "opset_5_4"]
+      - IDF_TARGET: [esp32c5]
+        IDF_VERSION: "6.0"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v6_0_ENV_IMAGE
         TEST_MODEL: ["opset_5_0", "opset_5_1", "opset_5_2", "opset_5_3", "opset_5_4"]
   tags:
     - ${IDF_TARGET}
-  image: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+  image: $TEST_IMAGE
   variables:
     TEST_TARGET: ${IDF_TARGET}
     TEST_ENV: ${IDF_TARGET}
@@ -120,10 +124,7 @@ test_espdl_api:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32s3, esp32]
-        IDF_VERSION: "5.3"
-        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_3_ENV_IMAGE
-      - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+      - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
         TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
       - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
@@ -147,11 +148,15 @@ test_dl_fft:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+      - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+      - IDF_TARGET: [esp32c5]
+        IDF_VERSION: "6.0"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v6_0_ENV_IMAGE
   tags:
     - ${IDF_TARGET}
-  image: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+  image: $TEST_IMAGE
   variables:
     TEST_FOLDER: 'test_apps/dl_fft'
     TEST_TARGET: ${IDF_TARGET}
@@ -206,11 +211,15 @@ test_dl_audio:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+      - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+      - IDF_TARGET: [esp32c5]
+        IDF_VERSION: "6.0"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v6_0_ENV_IMAGE
   tags:
     - ${IDF_TARGET}
-  image: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+  image: $TEST_IMAGE
   variables:
     TEST_FOLDER: 'test_apps/dl_audio'
     TEST_TARGET: ${IDF_TARGET}
@@ -226,11 +235,15 @@ test_dl_pie_func:
       optional: true
   parallel:
     matrix:
-      - IDF_TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+      - IDF_TARGET: [esp32p4, esp32s3, esp32]
         IDF_VERSION: "5.5"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+      - IDF_TARGET: [esp32c5]
+        IDF_VERSION: "6.0"
+        TEST_IMAGE: $DOCKER_TARGET_TEST_v6_0_ENV_IMAGE
   tags:
     - ${IDF_TARGET}
-  image: $DOCKER_TARGET_TEST_v5_5_ENV_IMAGE
+  image: $TEST_IMAGE
   variables:
     TEST_FOLDER: 'test_apps/dl_pie_func'
     TEST_TARGET: ${IDF_TARGET}

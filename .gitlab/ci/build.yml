@@ -132,13 +132,13 @@ build_espdl_ops:
     - job: "gen_espdl_ops_cases"
       artifacts: true
       optional: true
-  # esp-dl/idf_component.yml: esp32c5 requires IDF >=5.5, esp32s31 requires IDF >=6.0.
+  # esp-dl/idf_component.yml: esp32c5/esp32s31 require IDF >=6.0 (C5 uses 120 MHz PSRAM/flash).
   parallel:
     matrix:
-      - IMAGE: [espressif/idf:release-v5.3]
+      - IMAGE: [espressif/idf:release-v5.4]
         TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -405,7 +405,7 @@ build_dl_fft:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -418,7 +418,7 @@ build_dl_audio:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:
@@ -431,7 +431,7 @@ build_dl_pie_func:
   parallel:
     matrix:
       - IMAGE: [espressif/idf:release-v5.5]
-        TARGET: [esp32p4, esp32s3, esp32, esp32c5]
+        TARGET: [esp32p4, esp32s3, esp32]
       - IMAGE: [espressif/idf:release-v6.0]
         TARGET: [esp32p4, esp32s3, esp32, esp32c5, esp32s31]
   variables:

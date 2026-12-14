@@ -170,6 +170,12 @@ def main(args):  # type: (argparse.Namespace) -> None
         len(apps_to_build) // APPS_BUILD_PER_JOB + 1,
     )
 
+    # Every target fails the build when the compiler emits warnings.
+    # find_apps() records this only when it is passed at discovery time, and
+    # build_apps() does not copy the flag onto apps it is given.
+    for app in apps_to_build:
+        app.check_warnings = True
+
     ret_code = build_apps(
         apps_to_build,
         parallel_count=args.parallel_count,
@@ -177,6 +183,7 @@ def main(args):  # type: (argparse.Namespace) -> None
         dry_run=False,
         collect_size_info=args.collect_size_info,
         copy_sdkconfig=False,
+        check_warnings=True,
     )
     if args.model_path and os.path.exists(args.model_path):
         build_and_copy(apps_to_build, args.model_path)

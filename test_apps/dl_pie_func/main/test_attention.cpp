@@ -38,6 +38,7 @@ bool is_neg_inf(float x)
     return float_bits(x) == 0xff800000u;
 }
 
+#if CONFIG_PIE_V2_BOOST
 int selected_head_chunk(
     int Hq, int Hkv, int Lq, int Lk, int D, dl::AttentionLayout layout, dl::runtime_mode_t mode, dl::dtype_t dtype)
 {
@@ -63,6 +64,7 @@ int selected_head_chunk(
     }
     return args[0].head_chunk_size;
 }
+#endif
 
 } // namespace
 

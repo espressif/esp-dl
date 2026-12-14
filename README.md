@@ -51,7 +51,7 @@ ESP-DL offers APIs to load, debug, and run AI models. The framework is easy to u
 
 ESP-DL runs based on ESP-IDF. For detailed instructions on how to get ESP-IDF, please see [ESP-IDF Programming Guide](https://idf.espressif.com).
 
-> Please use [ESP-IDF](https://github.com/espressif/esp-idf) `release/v5.3` or above.
+> Please use [ESP-IDF](https://github.com/espressif/esp-idf) `release/v5.4` or above.
 
 
 - **ESP-PPQ**
