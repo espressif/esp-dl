@@ -67,6 +67,43 @@ TEST_CASE("Test dl module API: StreamingCache reset()", "[op][streaming_cache]")
     TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
 }
 
+TEST_CASE("Test dl module API: StreamingCache multi-frame slices", "[op][streaming_cache]")
+{
+    TensorBase input({1, 2, 2, 2}, nullptr, 0, DATA_TYPE_INT16);
+    TensorBase output({1, 2, 4, 2}, nullptr, 0, DATA_TYPE_INT16);
+    module::StreamingCache cache("streaming_cache_axis2", 3, 2, MODULE_NON_INPLACE, QUANT_TYPE_NONE);
+    int16_t *input_values = input.get_element_ptr<int16_t>();
+    for (int index = 0; index < input.get_size(); ++index) {
+        input_values[index] = index + 1;
+    }
+    cache.run(&input, &output);
+    const int16_t expected_first[] = {0, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8};
+    TEST_ASSERT_EQUAL_INT16_ARRAY(expected_first, output.get_element_ptr<int16_t>(), 16);
+    for (int index = 0; index < input.get_size(); ++index) {
+        input_values[index] = index + 11;
+    }
+    cache.run(&input, &output);
+    const int16_t expected_second[] = {1, 2, 3, 4, 11, 12, 13, 14, 5, 6, 7, 8, 15, 16, 17, 18};
+    TEST_ASSERT_EQUAL_INT16_ARRAY(expected_second, output.get_element_ptr<int16_t>(), 16);
+}
+
+TEST_CASE("Test dl module API: StreamingCache single slice multi-frame", "[op][streaming_cache]")
+{
+    TensorBase input({2, 2}, nullptr, 0, DATA_TYPE_INT16);
+    TensorBase output({4, 2}, nullptr, 0, DATA_TYPE_INT16);
+    module::StreamingCache cache("streaming_cache_axis0", 3, 0, MODULE_NON_INPLACE, QUANT_TYPE_NONE);
+    const int16_t first_input[] = {1, 2, 3, 4};
+    memcpy(input.get_element_ptr<int16_t>(), first_input, sizeof(first_input));
+    cache.run(&input, &output);
+    const int16_t expected_first[] = {0, 0, 0, 0, 1, 2, 3, 4};
+    TEST_ASSERT_EQUAL_INT16_ARRAY(expected_first, output.get_element_ptr<int16_t>(), 8);
+    const int16_t second_input[] = {5, 6, 7, 8};
+    memcpy(input.get_element_ptr<int16_t>(), second_input, sizeof(second_input));
+    cache.run(&input, &output);
+    const int16_t expected_second[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    TEST_ASSERT_EQUAL_INT16_ARRAY(expected_second, output.get_element_ptr<int16_t>(), 8);
+}
+
 TEST_CASE("Test dl module API: LUT runtime modes", "[op][lut]")
 {
     struct LutCase {

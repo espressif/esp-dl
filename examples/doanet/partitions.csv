@@ -1,0 +1,2 @@
+# Name,   Type, SubType, Offset,   Size,  Flags
+factory,  app,  factory, 0x10000,  14M,

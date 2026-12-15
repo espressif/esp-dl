@@ -254,6 +254,36 @@ TEST_CASE("Test dl module API: run()", "[api]")
     TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
 }
 
+TEST_CASE("Test dl tensor API: partial tile transpose", "[api]")
+{
+    struct TransposeShape {
+        int batch;
+        int rows;
+        int columns;
+    };
+    const TransposeShape shapes[] = {
+        {1, 256, 9}, {1, 9, 129}, {1, 16, 129}, {1, 17, 128}, {2, 17, 129}, {1, 7, 129}, {1, 8, 16}};
+    for (const auto &shape : shapes) {
+        TensorBase input({shape.batch, shape.rows, shape.columns}, nullptr, 0, DATA_TYPE_INT16);
+        TensorBase output({shape.batch, shape.columns, shape.rows}, nullptr, 0, DATA_TYPE_INT16);
+        int16_t *input_values = input.get_element_ptr<int16_t>();
+        for (int index = 0; index < input.get_size(); ++index) {
+            input_values[index] = static_cast<int16_t>(index % 101 - 50);
+        }
+        output.transpose(&input, {0, 2, 1});
+        const int16_t *actual = output.get_element_ptr<int16_t>();
+        for (int batch = 0; batch < shape.batch; ++batch) {
+            for (int row = 0; row < shape.rows; ++row) {
+                for (int column = 0; column < shape.columns; ++column) {
+                    const int input_index = batch * shape.rows * shape.columns + row * shape.columns + column;
+                    const int output_index = batch * shape.rows * shape.columns + column * shape.rows + row;
+                    TEST_ASSERT_EQUAL_INT16(input_values[input_index], actual[output_index]);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("Test PDL3 package: verify integrity", "[api]")
 {
     ESP_LOGI(TAG, "Test PDL3 package: verify integrity");

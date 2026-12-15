@@ -27,6 +27,7 @@ examples:
   - path: ../examples/cat_detect
   - path: ../examples/color_detect
   - path: ../examples/dog_detect
+  - path: ../examples/doanet
   - path: ../examples/hand_detect
   - path: ../examples/hand_gesture_recognition
   - path: ../examples/human_face_detect

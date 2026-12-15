@@ -5,10 +5,7 @@
 namespace dl {
 namespace module {
 /**
- * @brief: Performs StreamingCachetraction operation.
- * memcpy(output, cache, cache_size)
- * memcpy(output+cache_size, input, input_size)
- * memcpy(cache, output+input_size, cache_size)
+ * @brief: Prepends cached frames to the input and retains the latest history frames.
  */
 class StreamingCache : public Module {
 private:
@@ -64,7 +61,6 @@ public:
     {
         TensorBase *input = context->get_tensor(m_inputs_index[0]);
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
-        int input_bytes = input->get_bytes();
 
         if (m_cache == nullptr) {
             std::vector<int> cache_shape = output->get_shape();
@@ -74,14 +70,22 @@ public:
             memset(m_cache->get_element_ptr(), 0, m_cache_bytes);
         }
 
-        // Copy cache to output
-        tool::copy_memory(output->get_element_ptr(), m_cache->get_element_ptr(), m_cache_bytes);
-
-        // Copy input to output
-        tool::copy_memory(output->get_element_ptr<uint8_t>() + m_cache_bytes, input->get_element_ptr(), input_bytes);
-
-        // Update cache
-        tool::copy_memory(m_cache->get_element_ptr(), output->get_element_ptr<uint8_t>() + input_bytes, m_cache_bytes);
+        const int frame_bytes = input->axis_offset[m_frame_axis] * input->get_dtype_bytes();
+        const int input_bytes = input->get_shape()[m_frame_axis] * frame_bytes;
+        const int history_bytes = (m_window_size - 1) * frame_bytes;
+        const int output_bytes = output->get_shape()[m_frame_axis] * frame_bytes;
+        const int outer_size = input->get_bytes() / input_bytes;
+        uint8_t *output_items = output->get_element_ptr<uint8_t>();
+        uint8_t *cache_items = m_cache->get_element_ptr<uint8_t>();
+        uint8_t *input_items = input->get_element_ptr<uint8_t>();
+        for (int outer = 0; outer < outer_size; ++outer) {
+            uint8_t *output_outer = output_items + outer * output_bytes;
+            uint8_t *cache_outer = cache_items + outer * history_bytes;
+            uint8_t *input_outer = input_items + outer * input_bytes;
+            tool::copy_memory(output_outer, cache_outer, history_bytes);
+            tool::copy_memory(output_outer + history_bytes, input_outer, input_bytes);
+            tool::copy_memory(cache_outer, output_outer + input_bytes, history_bytes);
+        }
     }
 
     /**

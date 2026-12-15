@@ -332,6 +332,17 @@ build_example_ltdetrv2:
   variables:
     EXAMPLE_DIR: examples/ltdetrv2
 
+build_example_doanet:
+  extends:
+    - .build_examples_template
+    - .rules:build:example_doanet
+  parallel:
+    matrix:
+      - IMAGE: [espressif/idf:release-v6.0]
+        TARGET: [esp32p4, esp32s31, esp32s3]
+  variables:
+    EXAMPLE_DIR: examples/doanet
+
 build_example_person_reid:
   extends:
     - .build_examples_template

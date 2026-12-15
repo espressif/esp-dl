@@ -3,10 +3,11 @@
 // Transposes N×M INT16 matrix to M×N (row-major)
 //   a0 = output pointer
 //   a1 = input pointer
-//   a2 = N (must be multiple of 8)
-//   a3 = M (must be multiple of 8)
+//   a2 = N (complete 8-row strips are processed)
+//   a3 = M (complete 8-column strips are processed)
 //
-// Processes 8×8 tiles using a 2-stage vzip butterfly, then stores each
+// Processes complete 8×8 tiles; the caller handles N/M tails. Uses a 2-stage
+// vzip butterfly, then stores each
 // output row as two 64-bit halves (no vzip.64). Mirrors the s8 8×16
 // kernel, one element-width step coarser.
 

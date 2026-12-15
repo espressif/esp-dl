@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dl_base_attention.hpp"
 #include "dl_module_base.hpp"
 
 namespace dl {
@@ -40,6 +41,16 @@ private:
     int m_exp16_hi_len = 0;
     int m_exp16_exponent = INT32_MIN;
     int m_exp8_exponent = INT32_MIN;
+    inline float exp_float(float value) const
+    {
+        if (!(value <= 0.0f)) {
+            return expf(value);
+        }
+        if (value <= -16.0f) {
+            return 0.0f;
+        }
+        return base::attention_exp_neg_lut_lookup(value);
+    }
 
     void build_exp16_lut(int exponent)
     {
@@ -122,6 +133,8 @@ private:
     }
 
 public:
+    float exp_float_lut(float value) { return exp_float(value); }
+
     /**
      * @brief Construct a new Softmax object.
      *
@@ -208,7 +221,7 @@ public:
 
                 float sum = 0.f;
                 for (int i = 0; i < len; i++) {
-                    output_element[i] = expf(input_element[i] - max);
+                    output_element[i] = exp_float(input_element[i] - max);
                     sum += output_element[i];
                 }
 
@@ -241,7 +254,7 @@ public:
                     float sum = 0.f;
                     for (int i = 0; i < len; i++) {
                         const int idx = i * inner_loop;
-                        output_element[idx] = expf(input_element[idx] - max);
+                        output_element[idx] = exp_float(input_element[idx] - max);
                         sum += output_element[idx];
                     }
 

@@ -1,0 +1,4 @@
+dependencies:
+  espressif/doanet:
+    version: "*"
+    override_path: "../../../models/doanet"
