@@ -18,6 +18,7 @@ jobs:
             models/coco_detect;
             models/coco_pose;
             models/coco_seg;
+            models/doanet;
             models/yolo26;
             models/color_detect;
             models/dog_detect;
