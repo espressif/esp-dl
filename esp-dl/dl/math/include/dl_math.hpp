@@ -199,7 +199,45 @@ inline float exp_fast(float x, int steps = 8)
 
 inline float sigmoid(float x)
 {
-    return 1.0 / (1.0 + expf(-x));
+    return 1.0f / (1.0f + expf(-x));
+}
+
+inline float fast_sigmoidf(float x)
+{
+#if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
+    if (x >= 18.0f) {
+        return 1.0f;
+    }
+    if (x <= -88.0f) {
+        return 0.0f;
+    }
+    if (!(x == x)) {
+        return x;
+    }
+    const float z = -x;
+    int32_t n;
+    __asm__("round.s %0, %1, 0" : "=a"(n) : "f"(z * 1.4426950408889634f));
+    const float nf = static_cast<float>(n);
+    const float r = (z - nf * 0.693145751953125f) - nf * 1.428606765330187e-6f;
+    float p = 1.3888889e-3f;
+    p = p * r + 8.3333338e-3f;
+    p = p * r + 4.1666668e-2f;
+    p = p * r + 1.6666667e-1f;
+    p = p * r + 5.0e-1f;
+    p = p * r + 1.0f;
+    p = p * r + 1.0f;
+    const uint32_t pow2_bits = static_cast<uint32_t>(n + 127) << 23;
+    float pow2;
+    __asm__("wfr %0, %1" : "=f"(pow2) : "a"(pow2_bits));
+    const float denom = 1.0f + p * pow2;
+    float y;
+    __asm__("recip0.s %0, %1" : "=f"(y) : "f"(denom));
+    y = y * (2.0f - denom * y);
+    y = y * (2.0f - denom * y);
+    return y;
+#else
+    return sigmoid(x);
+#endif
 }
 
 inline float tanh(float x)
@@ -360,6 +398,9 @@ public:
             free(m_table);
     }
 
+    const float *table() const { return m_table; }
+    int quant_max() const { return m_quant_max; }
+
     float get(int index) const
     {
         if (index >= 0) {
@@ -412,6 +453,9 @@ public:
         if (m_table)
             free(m_table);
     }
+
+    const float *table() const { return m_table; }
+    int quant_max() const { return m_quant_max; }
 
     float get(int index) const
     {

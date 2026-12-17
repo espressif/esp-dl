@@ -36,6 +36,40 @@ public:
         return output_shapes;
     }
 
+    static inline float fast_logf(float x)
+    {
+#if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
+        uint32_t u;
+        __asm__("rfr %0, %1" : "=a"(u) : "f"(x));
+        // Fallback to libm for non-positive, subnormal, Inf, or NaN inputs.
+        if (__builtin_expect((u - 0x00800000u) >= 0x7f000000u, 0)) {
+            return logf(x);
+        }
+        const int32_t e = static_cast<int32_t>(u - 0x3f3504f3u) >> 23;
+        const uint32_t mu = u - (static_cast<uint32_t>(e) << 23);
+        float m;
+        __asm__("wfr %0, %1" : "=f"(m) : "a"(mu));
+        const float f = m - 1.0f;
+        const float f2 = f * f;
+        // Degree-9 minimax polynomial for (log1p(f) - f) / f^2 on [sqrt(0.5)-1, sqrt(2)-1]:
+        // <= 1 ULP vs correctly rounded float(log((double)x)) across all positive normals
+        // with ESP32-S3 FMA (madd.s); <= 2 ULP without FMA or vs newlib logf.
+        float p = 9.004202485e-02f;
+        p = p * f - 1.425779462e-01f;
+        p = p * f + 1.480645984e-01f;
+        p = p * f - 1.657504737e-01f;
+        p = p * f + 1.997310519e-01f;
+        p = p * f - 2.500160933e-01f;
+        p = p * f + 3.333365917e-01f;
+        p = p * f - 4.999999404e-01f;
+        p = p * f2 + f;
+        const float ef = static_cast<float>(e);
+        return ef * 0.693145751953125f + (p + ef * 1.428606765330187e-06f);
+#else
+        return logf(x);
+#endif
+    }
+
     void forward(ModelContext *context, runtime_mode_t mode = RUNTIME_MODE_AUTO)
     {
         if (quant_type == QUANT_TYPE_SYMM_8BIT) {
@@ -45,11 +79,11 @@ public:
         } else if (quant_type == QUANT_TYPE_FLOAT32) {
             TensorBase *input = context->get_tensor(m_inputs_index[0]);
             TensorBase *output = context->get_tensor(m_outputs_index[0]);
-            float *input_ptr = (float *)input->get_element_ptr();
-            float *output_ptr = (float *)output->get_element_ptr();
+            const float *__restrict input_ptr = (const float *)input->get_element_ptr();
+            float *__restrict output_ptr = (float *)output->get_element_ptr();
 
             for (size_t i = 0; i < input->size; i++) {
-                output_ptr[i] = logf(input_ptr[i]);
+                output_ptr[i] = fast_logf(input_ptr[i]);
             }
         }
     }
