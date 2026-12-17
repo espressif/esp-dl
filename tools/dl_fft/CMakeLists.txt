@@ -40,4 +40,4 @@ endif()
 
 idf_component_register(SRCS ${srcs}  INCLUDE_DIRS ${include_dirs})
 
-component_compile_options(-ffast-math -O2)
+component_compile_options(-ffast-math -O3)

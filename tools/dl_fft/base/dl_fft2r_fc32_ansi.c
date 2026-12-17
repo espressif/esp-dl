@@ -81,16 +81,19 @@ esp_err_t dl_bitrev2r_fc32_ansi(float *data, int N, uint16_t *bitrev_table, int 
     esp_err_t result = ESP_OK;
 
     if (bitrev_table) {
-        float r_temp, i_temp;
-        for (int n = 0; n < bitrev_size; n++) {
-            uint16_t i = bitrev_table[n * 2];
-            uint16_t j = bitrev_table[n * 2 + 1];
-            r_temp = data[j];
-            data[j] = data[i];
-            data[i] = r_temp;
-            i_temp = data[j + 1];
-            data[j + 1] = data[i + 1];
-            data[i + 1] = i_temp;
+        float *__restrict d = data;
+        const uint16_t *__restrict tab = bitrev_table;
+        for (int n = 0; n < bitrev_size; n++, tab += 2) {
+            const uint32_t i = tab[0];
+            const uint32_t j = tab[1];
+            const float ri = d[i];
+            const float ii = d[i + 1];
+            const float rj = d[j];
+            const float ij = d[j + 1];
+            d[j] = ri;
+            d[j + 1] = ii;
+            d[i] = rj;
+            d[i + 1] = ij;
         }
     } else {
         int j, k;
@@ -119,68 +122,91 @@ esp_err_t dl_bitrev2r_fc32_ansi(float *data, int N, uint16_t *bitrev_table, int 
 
 esp_err_t dl_rfft_post_proc_fc32_ansi(float *data, int N, float *table)
 {
-    dl_fc32_t *result = (dl_fc32_t *)data;
+    dl_fc32_t *__restrict result = (dl_fc32_t *)data;
+    const float *__restrict tab = table;
     // Original formula...
     // result[0].re = result[0].re + result[0].im;
     // result[N].re = result[0].re - result[0].im;
     // result[0].im = 0;
     // result[N].im = 0;
     // Optimized one:
-    float tmp_re = result[0].re;
-    result[0].re = tmp_re + result[0].im;
-    result[0].im = tmp_re - result[0].im;
+    const float tmp_re = result[0].re;
+    const float tmp_im = result[0].im;
+    result[0].re = tmp_re + tmp_im;
+    result[0].im = tmp_re - tmp_im;
 
-    dl_fc32_t f1k, f2k;
-    for (int k = 1; k <= N / 2; k++) {
-        dl_fc32_t fpk = result[k];
-        dl_fc32_t fpnk = result[N - k];
-        f1k.re = fpk.re + fpnk.re;
-        f1k.im = fpk.im - fpnk.im;
-        f2k.re = fpk.re - fpnk.re;
-        f2k.im = fpk.im + fpnk.im;
+    const int half_n = N >> 1;
+    dl_fc32_t *lo = result + 1;
+    dl_fc32_t *hi = result + (N - 1);
+    for (int k = 1; k < half_n; k++, lo++, hi--, tab += 2) {
+        const float pr = lo->re;
+        const float pi = lo->im;
+        const float nr = hi->re;
+        const float ni = hi->im;
+        const float f1r = pr + nr;
+        const float f1i = pi - ni;
+        const float f2r = pr - nr;
+        const float f2i = pi + ni;
 
-        float c = -table[k * 2 - 1];
-        float s = -table[k * 2 - 2];
-        dl_fc32_t tw;
-        tw.re = c * f2k.re - s * f2k.im;
-        tw.im = s * f2k.re + c * f2k.im;
+        const float s = -tab[0];
+        const float c = -tab[1];
+        const float twr = c * f2r - s * f2i;
+        const float twi = s * f2r + c * f2i;
 
-        result[k].re = 0.5 * (f1k.re + tw.re);
-        result[k].im = 0.5 * (f1k.im + tw.im);
-        result[N - k].re = 0.5 * (f1k.re - tw.re);
-        result[N - k].im = 0.5 * (tw.im - f1k.im);
+        lo->re = 0.5f * (f1r + twr);
+        lo->im = 0.5f * (f1i + twi);
+        hi->re = 0.5f * (f1r - twr);
+        hi->im = 0.5f * (twi - f1i);
+    }
+    if (half_n > 0) {
+        result[half_n].im = -result[half_n].im;
+    }
+    return ESP_OK;
+}
+
+esp_err_t dl_rfft_pre_proc_scaled_fc32_ansi(float *data, int N, float *table, float half_scale)
+{
+    dl_fc32_t *__restrict result = (dl_fc32_t *)data;
+    const float *__restrict tab = table;
+    const float tmp_re = result[0].re;
+    const float tmp_im = result[0].im;
+    result[0].re = (tmp_re + tmp_im) * half_scale;
+    result[0].im = (tmp_re - tmp_im) * half_scale;
+
+    const int half_n = N >> 1;
+    dl_fc32_t *lo = result + 1;
+    dl_fc32_t *hi = result + (N - 1);
+    for (int k = 1; k < half_n; k++, lo++, hi--, tab += 2) {
+        const float pr = lo->re;
+        const float pi = lo->im;
+        const float nr = hi->re;
+        const float ni = hi->im;
+        const float f1r = pr + nr;
+        const float f1i = pi - ni;
+        const float f2r = pr - nr;
+        const float f2i = pi + ni;
+
+        const float s = tab[0];
+        const float c = -tab[1];
+        const float twr = c * f2r - s * f2i;
+        const float twi = s * f2r + c * f2i;
+
+        lo->re = half_scale * (f1r + twr);
+        lo->im = half_scale * (f1i + twi);
+        hi->re = half_scale * (f1r - twr);
+        hi->im = half_scale * (twi - f1i);
+    }
+    if (half_n > 0) {
+        const float full_scale = 2.0f * half_scale;
+        result[half_n].re *= full_scale;
+        result[half_n].im = -result[half_n].im * full_scale;
     }
     return ESP_OK;
 }
 
 esp_err_t dl_rfft_pre_proc_fc32_ansi(float *data, int N, float *table)
 {
-    dl_fc32_t *result = (dl_fc32_t *)data;
-    float tmp_re = result[0].re;
-    result[0].re = (tmp_re + result[0].im) * 0.5;
-    result[0].im = (tmp_re - result[0].im) * 0.5;
-
-    dl_fc32_t f1k, f2k;
-    for (int k = 1; k <= N / 2; k++) {
-        dl_fc32_t fpk = result[k];
-        dl_fc32_t fpnk = result[N - k];
-        f1k.re = fpk.re + fpnk.re;
-        f1k.im = fpk.im - fpnk.im;
-        f2k.re = fpk.re - fpnk.re;
-        f2k.im = fpk.im + fpnk.im;
-
-        float c = -table[k * 2 - 1];
-        float s = table[k * 2 - 2];
-        dl_fc32_t tw;
-        tw.re = c * f2k.re - s * f2k.im;
-        tw.im = s * f2k.re + c * f2k.im;
-
-        result[k].re = 0.5 * (f1k.re + tw.re);
-        result[k].im = 0.5 * (f1k.im + tw.im);
-        result[N - k].re = 0.5 * (f1k.re - tw.re);
-        result[N - k].im = 0.5 * (tw.im - f1k.im);
-    }
-    return ESP_OK;
+    return dl_rfft_pre_proc_scaled_fc32_ansi(data, N, table, 0.5f);
 }
 
 float *dl_gen_rfft_table_f32(int fft_point, uint32_t caps)

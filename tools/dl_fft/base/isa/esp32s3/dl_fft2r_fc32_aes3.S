@@ -77,33 +77,24 @@ dl_fft2r_fc32_aes3_:
 .ifft2r_l2:         // loop for j, a8 - j
         addx8    a10, a8, a4 // a8 - shift for cos () -- c = w[2 * j]; -- pointer to cos
         ee.ldf.64.ip f1, f0, a10, 0
-        add.n    a12, a11, a6   // a12 = m = ia + N2
-        addx8    a14, a12, a2   // a14 - pointer for m*2
+        addx8    a13, a11, a2   // a13 = &data[2 * ia]
+        addx8    a14, a6, a13   // a14 = &data[2 * (ia + N2)]
 
         loopnez a6, .ifft2r_l3
             ee.ldf.64.ip f5, f4, a14, 0 // data[2 * m], data[2 * m + 1]
             mul.s    f6, f0, f4     // re_temp =  c * data[2 * m]
             mul.s    f7, f0, f5     // im_temp =  c * data[2 * m + 1]
-
-            addx8    a13, a11, a2   // a13 - pointer for ia*2
             ee.ldf.64.ip f3, f2, a13, 0 // data[2 * ia], data[2 * ia + 1]
-
             madd.s   f6, f1, f5     // re_temp += s * data[2 * m + 1];
             msub.s   f7, f1, f4     // im_temp -= s * data[2 * m];
-
-            addi     a11, a11, 1    // ia++
-            add.n    a12, a11, a6   // a12 = m = ia + N2
-
             sub.s    f8, f2, f6     // = data[2 * ia] - re_temp;
             sub.s    f9, f3, f7     // = data[2 * ia + 1] - im_temp;
             add.s    f10, f2, f6    // = data[2 * ia] + re_temp;
             add.s    f11, f3, f7    // = data[2 * ia + 1] + im_temp;
-
-            ee.stf.64.ip f9, f8, a14, 0
-            addx8    a14, a12, a2   // a14 - pointer for m*2
-            ee.stf.64.ip f11, f10, a13, 0
+            ee.stf.64.ip f9, f8, a14, 8
+            ee.stf.64.ip f11, f10, a13, 8
 .ifft2r_l3:
-        add.n   a11, a11, a6
+        addx2   a11, a6, a11    // ia += 2 * N2
 
         addi.n  a8, a8, 1 // j++
         bne     a8, a7, .ifft2r_l2
@@ -140,7 +131,6 @@ dl_ifft2r_fc32_aes3_:
 // f0 - c or w[2 * j]
 // f1 - s or w[2 * j + 1]
 // a11 - ia
-// a12 - m
 // a13 - ia pointer
 // a14 - m pointer
 // f6  - re_temp
@@ -159,33 +149,24 @@ dl_ifft2r_fc32_aes3_:
 
         // CHANGE: Negate the imaginary part of twiddle factors
         neg.s    f1, f1
-        add.n    a12, a11, a6   // a12 = m = ia + N2
-        addx8    a14, a12, a2   // a14 - pointer for m*2
+        addx8    a13, a11, a2   // a13 = &data[2 * ia]
+        addx8    a14, a6, a13   // a14 = &data[2 * (ia + N2)]
 
         loopnez a6, .fft2r_l3
             ee.ldf.64.ip f5, f4, a14, 0 // data[2 * m], data[2 * m + 1]
             mul.s    f6, f0, f4     // re_temp =  c * data[2 * m]
             mul.s    f7, f0, f5     // im_temp =  c * data[2 * m + 1]
-
-            addx8    a13, a11, a2   // a13 - pointer for ia*2
             ee.ldf.64.ip f3, f2, a13, 0 // data[2 * ia], data[2 * ia + 1]
-
             madd.s   f6, f1, f5     // re_temp += s * data[2 * m + 1];
             msub.s   f7, f1, f4     // im_temp -= s * data[2 * m];
-
-            addi     a11, a11, 1    // ia++
-            add.n    a12, a11, a6   // a12 = m = ia + N2
-
             sub.s    f8, f2, f6     // = data[2 * ia] - re_temp;
             sub.s    f9, f3, f7     // = data[2 * ia + 1] - im_temp;
             add.s    f10, f2, f6    // = data[2 * ia] + re_temp;
             add.s    f11, f3, f7    // = data[2 * ia + 1] + im_temp;
-
-            ee.stf.64.ip f9, f8, a14, 0
-            addx8    a14, a12, a2   // a14 - pointer for m*2
-            ee.stf.64.ip f11, f10, a13, 0
+            ee.stf.64.ip f9, f8, a14, 8
+            ee.stf.64.ip f11, f10, a13, 8
 .fft2r_l3:
-        add.n   a11, a11, a6
+        addx2   a11, a6, a11    // ia += 2 * N2
 
         addi.n  a8, a8, 1 // j++
         bne     a8, a7, .fft2r_l2

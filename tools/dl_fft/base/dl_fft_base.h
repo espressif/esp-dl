@@ -44,6 +44,7 @@ esp_err_t dl_ifft4r_fc32_ansi(float *data, int length, float *table, int table_s
 esp_err_t dl_bitrev4r_fc32_ansi(float *data, int N, uint16_t *reverse_tab, int bitrev_size);
 esp_err_t dl_rfft_post_proc_fc32_ansi(float *data, int N, float *table);
 esp_err_t dl_rfft_pre_proc_fc32_ansi(float *data, int N, float *table);
+esp_err_t dl_rfft_pre_proc_scaled_fc32_ansi(float *data, int N, float *table, float half_scale);
 int dl_rfft_pre_proc_sc16(int16_t *data, int cpx_points, int16_t *table);
 
 // int16 fft and rfft
