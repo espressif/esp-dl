@@ -62,6 +62,7 @@ void dl_tie728_s16_unaligned_matmul_kn(const void *args);
 
 void dl_tie728_dotprod_i8k8o16(
     int16_t *output_ptr, int8_t *input0_ptr, int8_t *input1_ptr, int shift, int n, int64_t *rounding_offset);
+void dl_tie728_mat_vecs_i8k8o16(const void *args);
 void dl_tie728_dotprod_i16k16o16(
     int16_t *output_ptr, int16_t *input0_ptr, int16_t *input1_ptr, int shift, int n, int64_t *rounding_offset);
 void dl_tie728_dotprod_f32(float *output_ptr, float *input0_ptr, float *input1_ptr, int n);

@@ -161,6 +161,22 @@ void mat_vecs_dotprod(int8_t *matrix, int8_t *vectors, int16_t *result, int rows
         dl_esp32p4_mat_vecs_i8k8o16(result, matrix, vectors, shift, cols, rows, vectors_num);
         return;
     }
+#elif CONFIG_PIE_V1_BOOST
+    if (cols > 0 && cols % 16 == 0 && shift > 0 && rows > 0 && vectors_num > 0) {
+        __attribute__((aligned(16))) int64_t rounding_offset = shift > 0 ? (1 << (shift - 1)) : 0;
+        struct {
+            int16_t *output;
+            int8_t *matrix;
+            int8_t *vectors;
+            int64_t *rounding_offset;
+            int shift;
+            int cols;
+            int rows;
+            int vectors_num;
+        } args = {result, matrix, vectors, &rounding_offset, shift, cols, rows, vectors_num};
+        dl_tie728_mat_vecs_i8k8o16(&args);
+        return;
+    }
 #endif
     mat_vecs_dotprod<int8_t, int8_t, int16_t>(matrix, vectors, result, rows, cols, vectors_num, cols, rows, shift);
 }
