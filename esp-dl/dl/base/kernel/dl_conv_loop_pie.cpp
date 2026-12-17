@@ -21,8 +21,9 @@ static inline void *conv_pie_alloc_zeros(int input_channel, int feat_bytes, cons
 static inline int conv_pie_tile_channels(const ConvArgs &args, int feat_bytes, int filt_bytes)
 {
 #if CONFIG_IDF_TARGET_ESP32S3
-    const int filter_bytes =
-        (feat_bytes == 1) ? (CONFIG_ESP32S3_DATA_CACHE_SIZE / 2) : (CONFIG_ESP32S3_DATA_CACHE_SIZE / 4);
+    const int filter_bytes = (feat_bytes == 1 || (conv_is_1x1(args) && args.output_height * args.output_width <= 8))
+        ? (CONFIG_ESP32S3_DATA_CACHE_SIZE / 2)
+        : (CONFIG_ESP32S3_DATA_CACHE_SIZE / 4);
     constexpr int filter_bytes_limit = CONFIG_ESP32S3_DATA_CACHE_SIZE;
     constexpr bool round_nearest = true;
 #elif CONFIG_IDF_TARGET_ESP32S31
