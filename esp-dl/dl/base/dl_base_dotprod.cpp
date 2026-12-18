@@ -1,6 +1,8 @@
 #include "dl_base_dotprod.hpp"
 #include "dl_base_isa.hpp"
 #include "dl_tool.hpp"
+#include <cstddef>
+#include <cstdint>
 
 namespace dl {
 namespace base {
@@ -153,6 +155,32 @@ void dotprod(int16_t *input0_ptr, int16_t *input1_ptr, int16_t *output_ptr, int 
 #endif
 }
 
+#if CONFIG_PIE_V1_BOOST
+namespace {
+struct Tie728MatVecsArgs {
+    void *output;
+    const void *matrix;
+    const void *vectors;
+    const void *rounding_offset;
+    int32_t shift;
+    int32_t cols;
+    int32_t rows;
+    int32_t vectors_num;
+};
+
+#if __SIZEOF_POINTER__ == 4
+static_assert(offsetof(Tie728MatVecsArgs, output) == 0, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, matrix) == 4, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, vectors) == 8, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, rounding_offset) == 12, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, shift) == 16, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, cols) == 20, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, rows) == 24, "Tie728MatVecsArgs ABI mismatch");
+static_assert(offsetof(Tie728MatVecsArgs, vectors_num) == 28, "Tie728MatVecsArgs ABI mismatch");
+#endif
+} // namespace
+#endif
+
 void mat_vecs_dotprod(int8_t *matrix, int8_t *vectors, int16_t *result, int rows, int cols, int vectors_num, int shift)
 {
 #if CONFIG_PIE_V2_BOOST
@@ -164,16 +192,7 @@ void mat_vecs_dotprod(int8_t *matrix, int8_t *vectors, int16_t *result, int rows
 #elif CONFIG_PIE_V1_BOOST
     if (cols > 0 && cols % 16 == 0 && shift > 0 && rows > 0 && vectors_num > 0) {
         __attribute__((aligned(16))) int64_t rounding_offset = shift > 0 ? (1 << (shift - 1)) : 0;
-        struct {
-            int16_t *output;
-            int8_t *matrix;
-            int8_t *vectors;
-            int64_t *rounding_offset;
-            int shift;
-            int cols;
-            int rows;
-            int vectors_num;
-        } args = {result, matrix, vectors, &rounding_offset, shift, cols, rows, vectors_num};
+        Tie728MatVecsArgs args = {result, matrix, vectors, &rounding_offset, shift, cols, rows, vectors_num};
         dl_tie728_mat_vecs_i8k8o16(&args);
         return;
     }

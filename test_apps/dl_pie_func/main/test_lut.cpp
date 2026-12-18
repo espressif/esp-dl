@@ -1,11 +1,13 @@
 #include "sdkconfig.h"
 
 #include "dl_base_lut.hpp"
+#include "dl_math.hpp"
 #include "dl_tool.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "unity.h"
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -392,4 +394,46 @@ TEST_CASE("Test base s16 LUT nearest-neighbor: speed", "[pie][lut]")
 
     (void)sink;
     heap_caps_free(table);
+}
+
+TEST_CASE("Test math fast_sigmoidf: int8 saturation boundary", "[pie][math]")
+{
+    const float edge_inputs[] = {
+        -INFINITY, -88.0f, -18.0f, 0.0f, 16.64f, 16.75f, 17.0f, 17.25f, 17.328f, 17.33f, 18.0f, INFINITY};
+    for (float x : edge_inputs) {
+        const float expected = static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
+        const float actual = dl::math::fast_sigmoidf(x);
+        uint32_t expected_bits = 0;
+        uint32_t actual_bits = 0;
+        std::memcpy(&expected_bits, &expected, sizeof(expected_bits));
+        std::memcpy(&actual_bits, &actual, sizeof(actual_bits));
+        const uint32_t ulp_diff =
+            expected_bits > actual_bits ? expected_bits - actual_bits : actual_bits - expected_bits;
+        TEST_ASSERT_TRUE_MESSAGE(ulp_diff <= 1u, "fast_sigmoidf edge input exceeded 1 ULP");
+    }
+    TEST_ASSERT_TRUE(std::isnan(dl::math::fast_sigmoidf(NAN)));
+
+    for (int in_exp = -12; in_exp <= 4; ++in_exp) {
+        const float input_scale = DL_SCALE(in_exp);
+        for (int out_exp = -12; out_exp <= 4; ++out_exp) {
+            const float output_scale = DL_RESCALE(out_exp);
+            for (int q = -128; q <= 127; ++q) {
+                const float x = static_cast<float>(q) * input_scale;
+                const float ref_sig = static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
+                const float fast_sig = dl::math::fast_sigmoidf(x);
+
+                int8_t ref_s = 0;
+                int8_t fast_s = 0;
+                dl::tool::truncate(ref_s, dl::tool::round(ref_sig * output_scale));
+                dl::tool::truncate(fast_s, dl::tool::round(fast_sig * output_scale));
+                TEST_ASSERT_EQUAL_INT8_MESSAGE(ref_s, fast_s, "int8 Sigmoid mismatch vs double reference");
+
+                int8_t ref_w = 0;
+                int8_t fast_w = 0;
+                dl::tool::truncate(ref_w, dl::tool::round(ref_sig * x * output_scale));
+                dl::tool::truncate(fast_w, dl::tool::round(fast_sig * x * output_scale));
+                TEST_ASSERT_EQUAL_INT8_MESSAGE(ref_w, fast_w, "int8 Swish mismatch vs double reference");
+            }
+        }
+    }
 }

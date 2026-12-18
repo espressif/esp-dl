@@ -27,7 +27,6 @@ public:
     TensorBase *m_h_prev;       ///< Previous hidden state tensor
     int16_t *m_wx_all;          ///< Precomputed W * x for all steps in the current call, [seq][3 * hidden]
     int m_wx_all_steps;         ///< Number of sequence steps allocated in m_wx_all
-    float *m_gates;
     float m_sigmoid_lut_min;
     float m_sigmoid_lut_max;
     float m_tanh_lut_min;
@@ -111,13 +110,10 @@ public:
         m_h_prev = nullptr;
         m_wx_all = nullptr;
         m_wx_all_steps = 0;
-        m_gates = nullptr;
 
         if ((quant_type == QUANT_TYPE_SYMM_8BIT || quant_type == QUANT_TYPE_SYMM_16BIT) && hidden_size > 0) {
-            uint32_t caps = MALLOC_CAP_DEFAULT;
             m_sigmoid_lut = shared_lut<math::SigmoidLUT>(m_gate_exponent, m_sigmoid_lut_min, m_sigmoid_lut_max);
             m_tanh_lut = shared_lut<math::TanhLUT>(m_gate_exponent, m_tanh_lut_min, m_tanh_lut_max);
-            m_gates = (float *)tool::malloc_aligned(3 * hidden_size * sizeof(float), caps);
         } else if (quant_type == QUANT_TYPE_SYMM_8BIT || quant_type == QUANT_TYPE_SYMM_16BIT) {
             ESP_LOGE("GRU", "hidden_size must be positive, got %d", hidden_size);
         }
@@ -136,9 +132,6 @@ public:
         if (m_h_prev != nullptr) {
             delete m_h_prev;
             m_h_prev = nullptr;
-        }
-        if (m_gates) {
-            free(m_gates);
         }
         if (m_wx_all) {
             free(m_wx_all);
@@ -221,7 +214,7 @@ public:
             ESP_LOGE("GRU", "Only batch_size=1 is supported, got %d", x_shape[1]);
             return;
         }
-        if (!m_gates || !m_sigmoid_lut || !m_tanh_lut) {
+        if (!m_sigmoid_lut || !m_tanh_lut) {
             ESP_LOGE("GRU", "Quantized GRU activation buffers are not initialized");
             return;
         }

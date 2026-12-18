@@ -62,7 +62,7 @@ dl_tie728_dotprod_i8k8o16:
  * right shift and saturation, but amortizes the C++/windowed-call overhead
  * across the complete rows x vectors projection.
  */
-    .text
+    .section .text.dl_tie728_mat_vecs_i8k8o16, "ax", @progbits
     .align 4
     .global dl_tie728_mat_vecs_i8k8o16
     .type   dl_tie728_mat_vecs_i8k8o16, @function
