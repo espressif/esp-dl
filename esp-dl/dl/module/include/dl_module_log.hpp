@@ -52,8 +52,8 @@ public:
         const float f = m - 1.0f;
         const float f2 = f * f;
         // Degree-9 minimax polynomial for (log1p(f) - f) / f^2 on [sqrt(0.5)-1, sqrt(2)-1]:
-        // <= 1 ULP vs correctly rounded float(log((double)x)) across all positive normals
-        // with ESP32-S3 FMA (madd.s); <= 2 ULP without FMA or vs newlib logf.
+        // <= 2 ULP vs correctly rounded float(log((double)x)) across all positive normals
+        // (including -ffast-math reassociation on ESP32-S3 and newlib logf).
         float p = 9.004202485e-02f;
         p = p * f - 1.425779462e-01f;
         p = p * f + 1.480645984e-01f;
@@ -79,8 +79,8 @@ public:
         } else if (quant_type == QUANT_TYPE_FLOAT32) {
             TensorBase *input = context->get_tensor(m_inputs_index[0]);
             TensorBase *output = context->get_tensor(m_outputs_index[0]);
-            const float *__restrict input_ptr = (const float *)input->get_element_ptr();
-            float *__restrict output_ptr = (float *)output->get_element_ptr();
+            const float *input_ptr = (const float *)input->get_element_ptr();
+            float *output_ptr = (float *)output->get_element_ptr();
 
             for (size_t i = 0; i < input->size; i++) {
                 output_ptr[i] = fast_logf(input_ptr[i]);

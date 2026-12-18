@@ -49,8 +49,8 @@ public:
         } else if (quant_type == QUANT_TYPE_FLOAT32) {
             TensorBase *input = context->get_tensor(m_inputs_index[0]);
             TensorBase *output = context->get_tensor(m_outputs_index[0]);
-            const float *__restrict input_ptr = (const float *)input->get_element_ptr();
-            float *__restrict output_ptr = (float *)output->get_element_ptr();
+            const float *input_ptr = (const float *)input->get_element_ptr();
+            float *output_ptr = (float *)output->get_element_ptr();
 
             for (size_t i = 0; i < input->size; i++) {
                 const float temp = input_ptr[i];
@@ -64,8 +64,8 @@ public:
     {
         TensorBase *input = context->get_tensor(m_inputs_index[0]);
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
-        const T *__restrict input_ptr = (const T *)input->get_element_ptr();
-        T *__restrict output_ptr = (T *)output->get_element_ptr();
+        const T *input_ptr = (const T *)input->get_element_ptr();
+        T *output_ptr = (T *)output->get_element_ptr();
 
         float input_scale = DL_SCALE(input->exponent);
         float output_scale = DL_RESCALE(output->exponent);

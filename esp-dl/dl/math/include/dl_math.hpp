@@ -199,7 +199,7 @@ inline float exp_fast(float x, int steps = 8)
 
 inline float sigmoid(float x)
 {
-    return 1.0f / (1.0f + expf(-x));
+    return 1.0 / (1.0 + expf(-x));
 }
 
 inline float fast_sigmoidf(float x)
@@ -229,7 +229,13 @@ inline float fast_sigmoidf(float x)
     const uint32_t pow2_bits = static_cast<uint32_t>(n + 127) << 23;
     float pow2;
     __asm__("wfr %0, %1" : "=f"(pow2) : "a"(pow2_bits));
-    const float denom = 1.0f + p * pow2;
+    const float t = p * pow2;
+    // In the saturation region (t <= 2^-24, ~x in [16.64, 18)), 1.0f + t rounds to 1.0f,
+    // which would collapse 1/(1+t) to 1.0f instead of 0x3f7fffff for x < 17.33.
+    if (t <= 0x1p-24f) {
+        return 1.0f - t;
+    }
+    const float denom = 1.0f + t;
     float y;
     __asm__("recip0.s %0, %1" : "=f"(y) : "f"(denom));
     y = y * (2.0f - denom * y);

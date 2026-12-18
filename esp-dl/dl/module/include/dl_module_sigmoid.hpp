@@ -45,8 +45,8 @@ public:
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
 
         if (quant_type == QUANT_TYPE_SYMM_8BIT) {
-            const int8_t *__restrict input_ptr = (const int8_t *)input->get_element_ptr();
-            int8_t *__restrict output_ptr = (int8_t *)output->get_element_ptr();
+            const int8_t *input_ptr = (const int8_t *)input->get_element_ptr();
+            int8_t *output_ptr = (int8_t *)output->get_element_ptr();
 
             float input_scale = DL_SCALE(input->exponent);
             float output_scale = DL_RESCALE(output->exponent);
@@ -55,8 +55,8 @@ public:
                 tool::truncate(output_ptr[i], tool::round(temp * output_scale));
             }
         } else if (quant_type == QUANT_TYPE_SYMM_16BIT) {
-            const int16_t *__restrict input_ptr = (const int16_t *)input->get_element_ptr();
-            int16_t *__restrict output_ptr = (int16_t *)output->get_element_ptr();
+            const int16_t *input_ptr = (const int16_t *)input->get_element_ptr();
+            int16_t *output_ptr = (int16_t *)output->get_element_ptr();
 
             float input_scale = DL_SCALE(input->exponent);
             float output_scale = DL_RESCALE(output->exponent);
@@ -65,8 +65,8 @@ public:
                 tool::truncate(output_ptr[i], tool::round(temp * output_scale));
             }
         } else if (quant_type == QUANT_TYPE_FLOAT32) {
-            const float *__restrict input_ptr = (const float *)input->get_element_ptr();
-            float *__restrict output_ptr = (float *)output->get_element_ptr();
+            const float *input_ptr = (const float *)input->get_element_ptr();
+            float *output_ptr = (float *)output->get_element_ptr();
 
             for (size_t i = 0; i < input->size; i++) {
                 output_ptr[i] = math::fast_sigmoidf(input_ptr[i]);
