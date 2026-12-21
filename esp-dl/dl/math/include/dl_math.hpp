@@ -202,16 +202,16 @@ inline float sigmoid(float x)
     return 1.0 / (1.0 + expf(-x));
 }
 
-#if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
-// Keep the libm fallback out of the hot inline path so the polynomial loop
-// keeps its hoisted constants and has no spills around the call.
-// Use double exp so subnormal outputs in (-103.97, -88.72] do not underflow
-// via expf(-x) overflow to +inf.
+// Shared deep-negative-saturation fallback for all targets. Kept out of the
+// inline hot path to preserve the ESP32-S3 polynomial loop's hoisted constants
+// and avoid register spills around the call.
+// Use double-precision exp instead of expf: expf(-x) overflows to +inf when
+// x < approximately -88.72, incorrectly collapsing representable float
+// subnormal sigmoid outputs to 0.0f for x in approximately (-103.97, -88.72].
 __attribute__((noinline, cold)) inline float fast_sigmoidf_negative_slow(float x)
 {
     return static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
 }
-#endif
 
 inline float fast_sigmoidf(float x)
 {
@@ -256,6 +256,13 @@ inline float fast_sigmoidf(float x)
     y = y * (2.0f - denom * y);
     return y;
 #else
+    // Non-S3 targets keep the standard libm-based path, with a shared fallback
+    // for deep negative inputs to preserve representable subnormal outputs.
+    // Without the fallback, expf(-x) overflows for x < approximately -88.72,
+    // causing sigmoid results that should be subnormal to collapse to 0.0f.
+    if (x <= -88.0f) {
+        return fast_sigmoidf_negative_slow(x);
+    }
     return sigmoid(x);
 #endif
 }
