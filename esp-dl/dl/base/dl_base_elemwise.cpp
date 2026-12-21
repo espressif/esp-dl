@@ -11,20 +11,40 @@
 namespace dl {
 namespace base {
 
-namespace {
-
 /* ==========================================================================
- * Internal ElemwiseCore: Check, FillArgs, MinBytes & Dispatch
+ * Internal ElemwiseBase::Impl: Check, FillArgs, MinBytes & Dispatch
  * ========================================================================== */
 
-class ElemwiseCore {
-public:
-    // --- Input dtype checks ---
+struct ElemwiseBase::Impl {
+    // --- Input static checks ---
+
+    static constexpr int kMaxInputDims = 16;
+
+    static inline bool is_numeric_dtype(dtype_t dt)
+    {
+        return dt == DATA_TYPE_INT8 || dt == DATA_TYPE_INT16 || dt == DATA_TYPE_FLOAT;
+    }
+
+    static bool check_common(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
+    {
+        if (!input0 || !input1 || !output) {
+            ESP_LOGE(op_name, "%s: null tensor pointer (in0=%p, in1=%p, out=%p)", op_name, input0, input1, output);
+            return false;
+        }
+        const int ndim = static_cast<int>(output->get_shape().size());
+        if (ndim > kMaxInputDims) {
+            ESP_LOGE(op_name, "Do not support input rank=%d (max %d)", ndim, kMaxInputDims);
+            return false;
+        }
+        return true;
+    }
 
     static bool check_numeric(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
     {
-        if (!ElemwiseContract::is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype ||
-            output->dtype != input0->dtype) {
+        if (!check_common(op_name, input0, input1, output)) {
+            return false;
+        }
+        if (!is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype || output->dtype != input0->dtype) {
             ESP_LOGE(op_name,
                      "%s requires matching INT8/INT16/FLOAT tensors (in0=%d, in1=%d, out=%d)",
                      op_name,
@@ -38,8 +58,10 @@ public:
 
     static bool check_compare(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
     {
-        if (!ElemwiseContract::is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype ||
-            output->dtype != DATA_TYPE_BOOL) {
+        if (!check_common(op_name, input0, input1, output)) {
+            return false;
+        }
+        if (!is_numeric_dtype(input0->dtype) || input1->dtype != input0->dtype || output->dtype != DATA_TYPE_BOOL) {
             ESP_LOGE(op_name,
                      "%s requires matching INT8/INT16/FLOAT inputs and DATA_TYPE_BOOL output (in0=%d, in1=%d, out=%d)",
                      op_name,
@@ -53,6 +75,9 @@ public:
 
     static bool check_logical(const char *op_name, TensorBase *input0, TensorBase *input1, TensorBase *output)
     {
+        if (!check_common(op_name, input0, input1, output)) {
+            return false;
+        }
         if (input0->dtype != DATA_TYPE_BOOL || input1->dtype != DATA_TYPE_BOOL || output->dtype != DATA_TYPE_BOOL) {
             ESP_LOGE(op_name,
                      "%s requires DATA_TYPE_BOOL tensors (in0=%d, in1=%d, out=%d)",
@@ -78,12 +103,6 @@ public:
         const std::vector<int> &input0_shape_ref = input0->get_shape();
         const std::vector<int> &input1_shape_ref = input1->get_shape();
         const int ndim = static_cast<int>(output_shape_ref.size());
-
-        constexpr int kMaxInputDims = 16;
-        if (ndim > kMaxInputDims) {
-            ESP_LOGE("Element-wise", "Do not support input rank=%d (max %d)", ndim, kMaxInputDims);
-            return false;
-        }
 
         // 1. Single-pass right-align, strip length-1 dims, and coalesce adjacent dims with identical broadcast mask:
         //    bit 0: input0 varies along dim k; bit 1: input1 varies along dim k.
@@ -234,79 +253,6 @@ public:
         return true;
     }
 
-    // Normalize quantized Mul shift (output_exp - input0_exp - input1_exp):
-    //  - Returns true when output is mathematically guaranteed to be all zeros
-    //    (s8: shift >= 16, s16: shift >= 32; |in0 * in1| / 2^shift <= 0.25 < 0.5 under both HALF_UP and HALF_EVEN),
-    //    allowing Mul::operator() to zero-fill directly and skip kernel dispatch / dual-core IPC.
-    //  - Otherwise clamps negative shifts to the exact saturation floor (-7 for s8, -15 for s16),
-    //    bounding mul_shift to [-7, 15] (s8) / [-15, 31] (s16) so PIE SRCMB never wraps.
-    static bool normalize_mul_shift(ElemwiseArgs &args)
-    {
-        if (args.in_dtype != DATA_TYPE_INT8 && args.in_dtype != DATA_TYPE_INT16) {
-            return false;
-        }
-        const int64_t raw_shift = static_cast<int64_t>(args.output_exp) - args.input0_exp - args.input1_exp;
-        const int zero_shift = (args.in_dtype == DATA_TYPE_INT8) ? 16 : 32;
-        if (raw_shift >= zero_shift) {
-            return true;
-        }
-        const int min_shift = (args.in_dtype == DATA_TYPE_INT8) ? -7 : -15;
-        args.mul_shift = (raw_shift < min_shift) ? min_shift : static_cast<int32_t>(raw_shift);
-        return false;
-    }
-
-    static void zero_output(const ElemwiseArgs &args)
-    {
-        if (!args.output_element) {
-            return;
-        }
-        size_t total_rows = static_cast<size_t>(args.rows);
-        for (int d = 0; d < args.outer_dims; ++d) {
-            total_rows *= static_cast<size_t>(args.out_shape[d]);
-        }
-        std::memset(args.output_element, 0, total_rows * static_cast<size_t>(args.out_stride));
-    }
-
-    static bool fill_div_args(ElemwiseArgs &args,
-                              TensorBase *input0,
-                              TensorBase *input1,
-                              TensorBase *output,
-                              int8_t *&lut_data,
-                              uint32_t &lut_key)
-    {
-        if (!fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
-            return false;
-        }
-        if (input0->dtype == DATA_TYPE_FLOAT) {
-            return true;
-        }
-
-        const int div_shift = args.output_exp - args.input0_exp + args.input1_exp;
-        args.output_rescale = dl::inv_pow2_f32(div_shift);
-
-        const bool is_1d = (args.outer_dims == 0 && args.rows == 1);
-        if (input0->dtype == DATA_TYPE_INT8 && is_1d && args.bcast != ElemwiseBcast::_NN) {
-            const int8_t scalar_val = (args.bcast == ElemwiseBcast::_1N)
-                ? static_cast<const int8_t *>(args.input0_element)[0]
-                : static_cast<const int8_t *>(args.input1_element)[0];
-            const int key_shift = DL_CLIP(div_shift, -128, 127);
-            const uint32_t new_key = (1u << 31) | (static_cast<uint32_t>(static_cast<uint8_t>(scalar_val)) << 16) |
-                (static_cast<uint32_t>(args.bcast) << 8) | static_cast<uint32_t>(static_cast<uint8_t>(key_shift));
-            if (!lut_data) {
-                lut_data = static_cast<int8_t *>(tool::malloc_aligned(256, MALLOC_CAP_DEFAULT));
-                lut_key = 0;
-            }
-            if (lut_data) {
-                if (lut_key != new_key) {
-                    fill_div_lut_s8(lut_data, &args);
-                    lut_key = new_key;
-                }
-                args.table = lut_data;
-            }
-        }
-        return true;
-    }
-
     // --- Dual-core dispatch minimum work thresholds (effective input-lane bytes) ---
 
     struct DualCoreThreshold {
@@ -364,7 +310,295 @@ public:
 #endif
     }
 
-    static DualCoreThreshold mul_dual_core_threshold(const ElemwiseArgs &a)
+    // --- Kernel selection & single/dual-core execution ---
+
+    static __attribute__((noinline)) void dispatch(elemwise_select_fn_t select_fn,
+                                                   ElemwiseArgs &args,
+                                                   runtime_mode_t mode,
+                                                   DualCoreThreshold threshold)
+    {
+        elemwise_kernel_fn_t fn = select_fn(args);
+        if (!fn) {
+            return;
+        }
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+        if (try_dispatch_dual_core(fn, args, mode, threshold)) {
+            return;
+        }
+#else
+        (void)mode;
+        (void)threshold;
+#endif
+        fn(&args);
+    }
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+private:
+    static __attribute__((noinline)) void split_and_dispatch_dual_core(elemwise_kernel_fn_t fn, ElemwiseArgs &t0)
+    {
+        ElemwiseArgs t1 = t0;
+
+        // Preconditions guaranteed by try_dispatch_dual_core:
+        //  - Strategy A (1D): outer_dims == 0 && rows == 1 && output_d0 >= 32
+        //  - Strategy B (2D): outer_dims == 0 && rows >= 2
+        //  - Strategy C (3D+): outer_dims >= 1 && out_shape[outer_dims - 1] >= 2
+        if (t0.outer_dims == 0 && t0.rows == 1) {
+            // Strategy A: 1D contiguous tensor -> split output_d0 aligned to 16 elements.
+            const int d0_0 = (t0.output_d0 / 2) & ~15;
+            const int d0_1 = t0.output_d0 - d0_0;
+            const int in_bytes = static_cast<int>(dtype_sizeof(t0.in_dtype));
+            const int out_bytes = static_cast<int>(dtype_sizeof(t0.out_dtype));
+            const int u_shift = (in_bytes == 1) ? 4 : ((in_bytes == 2) ? 3 : 2);
+            const int u_mask = (1 << u_shift) - 1;
+
+            t1.output_d0 = d0_1;
+            t1.c_div_x = d0_1 >> u_shift;
+            t1.c_remainder = (d0_1 & u_mask) * in_bytes;
+            t1.out_stride = d0_1 * out_bytes;
+            t1.output_element = static_cast<uint8_t *>(t0.output_element) + d0_0 * out_bytes;
+            if (t0.input0_d0 > 1) {
+                t1.input0_d0 = d0_1;
+                t1.input0_element = static_cast<const uint8_t *>(t0.input0_element) + d0_0 * in_bytes;
+            }
+            if (t0.input1_d0 > 1) {
+                t1.input1_d0 = d0_1;
+                t1.input1_element = static_cast<const uint8_t *>(t0.input1_element) + d0_0 * in_bytes;
+            }
+
+            t0.output_d0 = d0_0;
+            t0.c_div_x = d0_0 >> u_shift;
+            t0.c_remainder = 0;
+            t0.out_stride = d0_0 * out_bytes;
+            if (t0.input0_d0 > 1) {
+                t0.input0_d0 = d0_0;
+            }
+            if (t0.input1_d0 > 1) {
+                t0.input1_d0 = d0_0;
+            }
+        } else if (t0.outer_dims == 0) {
+            // Strategy B: 2D tensor -> split rows evenly.
+            // All unaligned PIE/C kernels are zero-RMW (exact byte stores), and aligned PIE kernels
+            // already guarantee 16B (or 8B for s16->bool) row strides, so arbitrary row splits are safe.
+            const int half = t0.rows / 2;
+            t1.rows = t0.rows - half;
+            t1.output_element = static_cast<uint8_t *>(t0.output_element) + half * t0.out_stride;
+            t1.input0_element = static_cast<const uint8_t *>(t0.input0_element) + half * t0.in0_stride;
+            t1.input1_element = static_cast<const uint8_t *>(t0.input1_element) + half * t0.in1_stride;
+            t0.rows = half;
+        } else {
+            // Strategy C: 3D+ Odometer tensor -> split outermost Odometer dim (top = outer_dims - 1).
+            const int top = t0.outer_dims - 1;
+            const int half = t0.out_shape[top] / 2;
+            int inner_out_bytes = t0.rows * t0.out_stride;
+            for (int d = 0; d < top; ++d) {
+                inner_out_bytes *= t0.out_shape[d];
+            }
+            const int32_t raw_s0_top = t0.odo_in0_stride[top] + (t0.rows - 1) * t0.in0_stride;
+            const int32_t raw_s1_top = t0.odo_in1_stride[top] + (t0.rows - 1) * t0.in1_stride;
+
+            t1.out_shape[top] = t0.out_shape[top] - half;
+            t1.output_element = static_cast<uint8_t *>(t0.output_element) + half * inner_out_bytes;
+            t1.input0_element = static_cast<const uint8_t *>(t0.input0_element) + half * raw_s0_top;
+            t1.input1_element = static_cast<const uint8_t *>(t0.input1_element) + half * raw_s1_top;
+            t0.out_shape[top] = half;
+        }
+
+        forward_dual_core(fn, &t0, &t1);
+    }
+
+    static inline bool is_streaming_psram(const ElemwiseArgs &a)
+    {
+        if (esp_ptr_external_ram(a.output_element)) {
+            return true;
+        }
+        const bool is_1d = (a.outer_dims == 0 && a.rows == 1);
+        if (esp_ptr_external_ram(a.input0_element) &&
+            (is_1d ? (a.input0_d0 > 1) : (a.in0_stride != 0 || a.outer_dims > 0))) {
+            return true;
+        }
+        if (esp_ptr_external_ram(a.input1_element) &&
+            (is_1d ? (a.input1_d0 > 1) : (a.in1_stride != 0 || a.outer_dims > 0))) {
+            return true;
+        }
+        return false;
+    }
+
+public:
+    static bool try_dispatch_dual_core(elemwise_kernel_fn_t fn,
+                                       ElemwiseArgs &args,
+                                       runtime_mode_t mode,
+                                       DualCoreThreshold threshold)
+    {
+        if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
+            return false;
+        }
+
+        // 1. Geometric splittability gate (zero stack frame cost before entering noinline
+        // split_and_dispatch_dual_core).
+        const int split_dim =
+            (args.outer_dims > 0) ? args.out_shape[args.outer_dims - 1] : ((args.rows > 1) ? args.rows : 0);
+        if (args.outer_dims == 0 && args.rows == 1) {
+            if (args.output_d0 < 32) {
+                return false;
+            }
+        } else if (args.rows < 1 || split_dim < 2) {
+            return false;
+        }
+
+        // 2. AUTO heuristic gates (PSRAM bandwidth, 33%/67% imbalance, minimum work threshold).
+        if (mode == RUNTIME_MODE_AUTO) {
+            if (!threshold.allow_psram && is_streaming_psram(args)) {
+                return false;
+            }
+            if (split_dim == 3) {
+                return false;
+            }
+            int64_t total_rows = args.rows;
+            for (int d = 0; d < args.outer_dims; ++d) {
+                total_rows *= args.out_shape[d];
+            }
+            const int64_t total_in_bytes =
+                total_rows * args.output_d0 * static_cast<int64_t>(dtype_sizeof(args.in_dtype));
+            const int64_t work_bytes = total_in_bytes + total_rows * threshold.row_eq_bytes;
+            if (work_bytes < threshold.min_work) {
+                return false;
+            }
+        }
+
+        split_and_dispatch_dual_core(fn, args);
+        return true;
+    }
+#endif
+};
+
+/* ==========================================================================
+ * Shared Elementwise Runtime Checks
+ * ========================================================================== */
+
+bool ElemwiseBase::expected_dtypes(ElemwiseOpKind kind, quant_type_t qt, dtype_t *in_dtype_out, dtype_t *out_dtype_out)
+{
+    dtype_t in_dt = DATA_TYPE_UNDEFINED;
+    if (kind == ElemwiseOpKind::Logical) {
+        in_dt = DATA_TYPE_BOOL;
+    } else {
+        switch (qt) {
+        case QUANT_TYPE_SYMM_8BIT:
+            in_dt = DATA_TYPE_INT8;
+            break;
+        case QUANT_TYPE_SYMM_16BIT:
+            in_dt = DATA_TYPE_INT16;
+            break;
+        case QUANT_TYPE_FLOAT32:
+            in_dt = DATA_TYPE_FLOAT;
+            break;
+        default:
+            return false;
+        }
+    }
+    if (in_dtype_out) {
+        *in_dtype_out = in_dt;
+    }
+    if (out_dtype_out) {
+        *out_dtype_out = (kind == ElemwiseOpKind::Numeric) ? in_dt : DATA_TYPE_BOOL;
+    }
+    return true;
+}
+
+bool ElemwiseBase::check_same_quant_exponent(const char *op_name,
+                                             const TensorBase *const *inputs,
+                                             size_t num_inputs,
+                                             const TensorBase *output)
+{
+    if (!output || (output->dtype != DATA_TYPE_INT8 && output->dtype != DATA_TYPE_INT16)) {
+        return true;
+    }
+    if (!output->exponent.is_valid() || output->exponent.is_per_channel()) {
+        ESP_LOGE(op_name,
+                 "%s requires matching per-tensor exponents for quantized tensors (out=%d)",
+                 op_name,
+                 static_cast<int>(output->exponent));
+        return false;
+    }
+    const int out_exp = static_cast<int>(output->exponent);
+    for (size_t i = 0; i < num_inputs; ++i) {
+        const TensorBase *in = inputs[i];
+        if (!in || !in->exponent.is_valid() || in->exponent.is_per_channel() ||
+            static_cast<int>(in->exponent) != out_exp) {
+            ESP_LOGE(op_name,
+                     "%s requires matching per-tensor exponents for quantized tensors (in[%d]=%d, out=%d)",
+                     op_name,
+                     static_cast<int>(i),
+                     in ? static_cast<int>(in->exponent) : 0,
+                     out_exp);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ==========================================================================
+ * Per-Operator Base Executors (16 classes)
+ * ========================================================================== */
+
+void Add::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!Impl::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    Impl::dispatch(&add_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
+}
+
+void Sub::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!Impl::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+        return;
+    }
+    Impl::dispatch(&sub_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
+}
+
+struct Mul::Impl {
+    // Normalize quantized Mul shift (output_exp - input0_exp - input1_exp):
+    //  - Returns true when output is mathematically guaranteed to be all zeros
+    //    (s8: shift >= 16, s16: shift >= 32; |in0 * in1| / 2^shift <= 0.25 < 0.5 under both HALF_UP and HALF_EVEN),
+    //    allowing Mul::operator() to zero-fill directly and skip kernel dispatch / dual-core IPC.
+    //  - Otherwise clamps negative shifts to the exact saturation floor (-7 for s8, -15 for s16),
+    //    bounding mul_shift to [-7, 15] (s8) / [-15, 31] (s16) so PIE SRCMB never wraps.
+    static bool normalize_mul_shift(ElemwiseArgs &args)
+    {
+        if (args.in_dtype != DATA_TYPE_INT8 && args.in_dtype != DATA_TYPE_INT16) {
+            return false;
+        }
+        const int64_t raw_shift = static_cast<int64_t>(args.output_exp) - args.input0_exp - args.input1_exp;
+        const int zero_shift = (args.in_dtype == DATA_TYPE_INT8) ? 16 : 32;
+        if (raw_shift >= zero_shift) {
+            return true;
+        }
+        const int min_shift = (args.in_dtype == DATA_TYPE_INT8) ? -7 : -15;
+        args.mul_shift = (raw_shift < min_shift) ? min_shift : static_cast<int32_t>(raw_shift);
+        return false;
+    }
+
+    static void zero_output(const ElemwiseArgs &args)
+    {
+        if (!args.output_element) {
+            return;
+        }
+        size_t total_rows = static_cast<size_t>(args.rows);
+        for (int d = 0; d < args.outer_dims; ++d) {
+            total_rows *= static_cast<size_t>(args.out_shape[d]);
+        }
+        std::memset(args.output_element, 0, total_rows * static_cast<size_t>(args.out_stride));
+    }
+
+    static ElemwiseBase::Impl::DualCoreThreshold dual_core_threshold(const ElemwiseArgs &a)
     {
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 #if CONFIG_PIE_V2_BOOST
@@ -376,7 +610,7 @@ public:
         }
         const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 24576 : 32768;
         const bool is_2d_bcast = (a.outer_dims == 0 && a.rows > 1 && (a.in0_stride == 0 || a.in1_stride == 0));
-        return {min_work, pie_row_eq_bytes(a), is_2d_bcast};
+        return {min_work, ElemwiseBase::Impl::pie_row_eq_bytes(a), is_2d_bcast};
 #elif CONFIG_PIE_V1_BOOST
         // ESP32-S3: PSRAM Mul (both integer and f32) is Octal-PSRAM bandwidth-bound (-1%..-16.8%);
         // SRAM quantized Mul (~7.3 ns/B) wins cleanly at 48 KB (_NN) / 64 KB (_N1).
@@ -384,7 +618,7 @@ public:
             return {16384, 0, false};
         }
         const int min_work = (a.bcast == ElemwiseBcast::_NN) ? 49152 : 65536;
-        return {min_work, pie_row_eq_bytes(a), false};
+        return {min_work, ElemwiseBase::Impl::pie_row_eq_bytes(a), false};
 #else
         if (a.in_dtype == DATA_TYPE_FLOAT) {
             return {16384, 0, true};
@@ -396,8 +630,64 @@ public:
         return {0, 0, false};
 #endif
     }
+};
 
-    static DualCoreThreshold div_dual_core_threshold(const ElemwiseArgs &a)
+void Mul::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
+{
+    if (!ElemwiseBase::Impl::check_numeric(op_name(), input0, input1, output)) {
+        return;
+    }
+    ElemwiseArgs args;
+    if (!ElemwiseBase::Impl::fill_default_args(
+            args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+        return;
+    }
+    if (Impl::normalize_mul_shift(args)) {
+        Impl::zero_output(args);
+        return;
+    }
+    ElemwiseBase::Impl::dispatch(&mul_select_kernel, args, mode, Impl::dual_core_threshold(args));
+}
+
+struct Div::Impl {
+    static bool fill_args(
+        const Div &self, ElemwiseArgs &args, TensorBase *input0, TensorBase *input1, TensorBase *output)
+    {
+        if (!ElemwiseBase::Impl::fill_default_args(
+                args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+            return false;
+        }
+        if (input0->dtype == DATA_TYPE_FLOAT) {
+            return true;
+        }
+
+        const int div_shift = args.output_exp - args.input0_exp + args.input1_exp;
+        args.output_rescale = dl::inv_pow2_f32(div_shift);
+
+        const bool is_1d = (args.outer_dims == 0 && args.rows == 1);
+        if (input0->dtype == DATA_TYPE_INT8 && is_1d && args.bcast != ElemwiseBcast::_NN) {
+            const int8_t scalar_val = (args.bcast == ElemwiseBcast::_1N)
+                ? static_cast<const int8_t *>(args.input0_element)[0]
+                : static_cast<const int8_t *>(args.input1_element)[0];
+            const int key_shift = DL_CLIP(div_shift, -128, 127);
+            const uint32_t new_key = (1u << 31) | (static_cast<uint32_t>(static_cast<uint8_t>(scalar_val)) << 16) |
+                (static_cast<uint32_t>(args.bcast) << 8) | static_cast<uint32_t>(static_cast<uint8_t>(key_shift));
+            if (!self.m_lut_data) {
+                self.m_lut_data = static_cast<int8_t *>(tool::malloc_aligned(256, MALLOC_CAP_DEFAULT));
+                self.m_lut_key = 0;
+            }
+            if (self.m_lut_data) {
+                if (self.m_lut_key != new_key) {
+                    fill_lut_s8(self.m_lut_data, &args);
+                    self.m_lut_key = new_key;
+                }
+                args.table = self.m_lut_data;
+            }
+        }
+        return true;
+    }
+
+    static ElemwiseBase::Impl::DualCoreThreshold dual_core_threshold(const ElemwiseArgs &a)
     {
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 #if CONFIG_PIE_V2_BOOST
@@ -413,60 +703,8 @@ public:
 #endif
     }
 
-    static DualCoreThreshold pow_dual_core_threshold(const ElemwiseArgs &a)
-    {
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-        return {64 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
-#else
-        (void)a;
-        return {0, 0, false};
-#endif
-    }
-
-    static DualCoreThreshold mod_dual_core_threshold(const ElemwiseArgs &a)
-    {
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-        return {512 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
-#else
-        (void)a;
-        return {0, 0, false};
-#endif
-    }
-
-    // --- Kernel selection & single/dual-core execution ---
-
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static __attribute__((noinline)) void dispatch(elemwise_select_fn_t select_fn,
-                                                   ElemwiseArgs &args,
-                                                   runtime_mode_t mode,
-                                                   DualCoreThreshold threshold)
-    {
-        elemwise_kernel_fn_t fn = select_fn(args);
-        if (!fn) {
-            return;
-        }
-        if (!try_dispatch_dual_core(fn, args, mode, threshold)) {
-            fn(&args);
-        }
-    }
-#else
-    static void dispatch(elemwise_select_fn_t select_fn,
-                         ElemwiseArgs &args,
-                         runtime_mode_t mode,
-                         DualCoreThreshold threshold)
-    {
-        (void)mode;
-        (void)threshold;
-        elemwise_kernel_fn_t fn = select_fn(args);
-        if (!fn) {
-            return;
-        }
-        fn(&args);
-    }
-#endif
-
 private:
-    static void fill_div_lut_s8(int8_t table[256], const ElemwiseArgs *args)
+    static void fill_lut_s8(int8_t table[256], const ElemwiseArgs *args)
     {
         const int8_t *input0 = static_cast<const int8_t *>(args->input0_element);
         const int8_t *input1 = static_cast<const int8_t *>(args->input1_element);
@@ -505,248 +743,7 @@ private:
             }
         }
     }
-
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static bool try_split_args(const ElemwiseArgs &src, ElemwiseArgs tasks[2], int total_out_bytes)
-    {
-        // Strategy A: 1D contiguous tensor (outer_dims == 0 && rows == 1) -> split output_d0 aligned to 16 elements.
-        if (src.outer_dims == 0 && src.rows == 1) {
-            const int d0_0 = (src.output_d0 / 2) & ~15;
-            const int d0_1 = src.output_d0 - d0_0;
-            if (d0_0 <= 0 || d0_1 <= 0) {
-                return false;
-            }
-
-            const int in_bytes = static_cast<int>(dtype_sizeof(src.in_dtype));
-            const int out_bytes = static_cast<int>(dtype_sizeof(src.out_dtype));
-            const int u_shift = (in_bytes == 1) ? 4 : ((in_bytes == 2) ? 3 : 2);
-            const int u_mask = (1 << u_shift) - 1;
-
-            ElemwiseArgs &t0 = tasks[0];
-            ElemwiseArgs &t1 = tasks[1];
-            t0 = src;
-            t1 = src;
-
-            t1.output_d0 = d0_1;
-            t1.c_div_x = d0_1 >> u_shift;
-            t1.c_remainder = (d0_1 & u_mask) * in_bytes;
-            t1.out_stride = d0_1 * out_bytes;
-            t1.output_element = static_cast<uint8_t *>(src.output_element) + d0_0 * out_bytes;
-            if (src.input0_d0 > 1) {
-                t1.input0_d0 = d0_1;
-                t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + d0_0 * in_bytes;
-            }
-            if (src.input1_d0 > 1) {
-                t1.input1_d0 = d0_1;
-                t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + d0_0 * in_bytes;
-            }
-
-            t0.output_d0 = d0_0;
-            t0.c_div_x = d0_0 >> u_shift;
-            t0.c_remainder = 0;
-            t0.out_stride = d0_0 * out_bytes;
-            if (src.input0_d0 > 1) {
-                t0.input0_d0 = d0_0;
-            }
-            if (src.input1_d0 > 1) {
-                t0.input1_d0 = d0_0;
-            }
-            return true;
-        }
-
-        // Strategy B: 2D tensor (outer_dims == 0 && rows > 1) -> split rows evenly.
-        // All unaligned PIE/C kernels are zero-RMW (exact byte stores), and aligned PIE kernels
-        // already guarantee 16B (or 8B for s16->bool) row strides, so arbitrary row splits are safe.
-        if (src.outer_dims == 0) {
-            const int half = src.rows / 2;
-            if (half <= 0 || half >= src.rows) {
-                return false;
-            }
-
-            ElemwiseArgs &t0 = tasks[0];
-            ElemwiseArgs &t1 = tasks[1];
-            t0 = src;
-            t1 = src;
-            t1.rows = src.rows - half;
-            t1.output_element = static_cast<uint8_t *>(src.output_element) + half * src.out_stride;
-            t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + half * src.in0_stride;
-            t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + half * src.in1_stride;
-
-            t0.rows = half;
-            return true;
-        }
-
-        // Strategy C: 3D+ Odometer tensor (outer_dims >= 1) -> split outermost Odometer dim (top = outer_dims - 1).
-        const int top = src.outer_dims - 1;
-        const int half = src.out_shape[top] / 2;
-        if (half <= 0 || half >= src.out_shape[top]) {
-            return false;
-        }
-
-        const int inner_out_bytes = total_out_bytes / src.out_shape[top];
-        const int32_t raw_s0_top = src.odo_in0_stride[top] + (src.rows - 1) * src.in0_stride;
-        const int32_t raw_s1_top = src.odo_in1_stride[top] + (src.rows - 1) * src.in1_stride;
-
-        ElemwiseArgs &t0 = tasks[0];
-        ElemwiseArgs &t1 = tasks[1];
-        t0 = src;
-        t1 = src;
-        t1.out_shape[top] = src.out_shape[top] - half;
-        t1.output_element = static_cast<uint8_t *>(src.output_element) + half * inner_out_bytes;
-        t1.input0_element = static_cast<const uint8_t *>(src.input0_element) + half * raw_s0_top;
-        t1.input1_element = static_cast<const uint8_t *>(src.input1_element) + half * raw_s1_top;
-
-        t0.out_shape[top] = half;
-        return true;
-    }
-
-    static __attribute__((noinline)) bool split_and_dispatch_dual_core(elemwise_kernel_fn_t fn,
-                                                                       const ElemwiseArgs &args,
-                                                                       int total_out_bytes)
-    {
-        ElemwiseArgs tasks[2];
-        if (!try_split_args(args, tasks, total_out_bytes)) {
-            return false;
-        }
-        forward_dual_core(fn, &tasks[0], &tasks[1]);
-        return true;
-    }
-
-    static inline bool is_streaming_psram(const ElemwiseArgs &a)
-    {
-        if (esp_ptr_external_ram(a.output_element)) {
-            return true;
-        }
-        const bool is_1d = (a.outer_dims == 0 && a.rows == 1);
-        if (esp_ptr_external_ram(a.input0_element) &&
-            (is_1d ? (a.input0_d0 > 1) : (a.in0_stride != 0 || a.outer_dims > 0))) {
-            return true;
-        }
-        if (esp_ptr_external_ram(a.input1_element) &&
-            (is_1d ? (a.input1_d0 > 1) : (a.in1_stride != 0 || a.outer_dims > 0))) {
-            return true;
-        }
-        return false;
-    }
-
-    static bool try_dispatch_dual_core(elemwise_kernel_fn_t fn,
-                                       const ElemwiseArgs &args,
-                                       runtime_mode_t mode,
-                                       DualCoreThreshold threshold)
-    {
-        if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
-            return false;
-        }
-        if (mode == RUNTIME_MODE_AUTO) {
-            if (!threshold.allow_psram && is_streaming_psram(args)) {
-                return false;
-            }
-            // Guard against severe 33%/67% load imbalance when splitting a dim of length 3.
-            const int split_dim =
-                (args.outer_dims > 0) ? args.out_shape[args.outer_dims - 1] : ((args.rows > 1) ? args.rows : 0);
-            if (split_dim == 3) {
-                return false;
-            }
-        }
-        int64_t total_rows = args.rows;
-        for (int d = 0; d < args.outer_dims; ++d) {
-            total_rows *= args.out_shape[d];
-        }
-        const int64_t total_out_bytes = total_rows * args.out_stride;
-        if (mode == RUNTIME_MODE_AUTO) {
-            const int64_t total_in_bytes =
-                total_rows * args.output_d0 * static_cast<int64_t>(dtype_sizeof(args.in_dtype));
-            const int64_t work_bytes = total_in_bytes + total_rows * threshold.row_eq_bytes;
-            if (work_bytes < threshold.min_work) {
-                return false;
-            }
-        }
-        return split_and_dispatch_dual_core(fn, args, static_cast<int>(total_out_bytes));
-    }
-#endif
 };
-
-} // namespace
-
-/* ==========================================================================
- * Shared Elementwise Runtime Checks
- * ========================================================================== */
-
-bool ElemwiseContract::check_same_quant_exponent(const char *op_name,
-                                                 const TensorBase *const *inputs,
-                                                 size_t num_inputs,
-                                                 const TensorBase *output)
-{
-    if (!output || (output->dtype != DATA_TYPE_INT8 && output->dtype != DATA_TYPE_INT16)) {
-        return true;
-    }
-    if (!output->exponent.is_valid() || output->exponent.is_per_channel()) {
-        ESP_LOGE(op_name,
-                 "%s requires matching per-tensor exponents for quantized tensors (out=%d)",
-                 op_name,
-                 static_cast<int>(output->exponent));
-        return false;
-    }
-    const int out_exp = static_cast<int>(output->exponent);
-    for (size_t i = 0; i < num_inputs; ++i) {
-        const TensorBase *in = inputs[i];
-        if (!in || !in->exponent.is_valid() || in->exponent.is_per_channel() ||
-            static_cast<int>(in->exponent) != out_exp) {
-            ESP_LOGE(op_name,
-                     "%s requires matching per-tensor exponents for quantized tensors (in[%d]=%d, out=%d)",
-                     op_name,
-                     static_cast<int>(i),
-                     in ? static_cast<int>(in->exponent) : 0,
-                     out_exp);
-            return false;
-        }
-    }
-    return true;
-}
-
-/* ==========================================================================
- * Per-Operator Base Executors (16 classes)
- * ========================================================================== */
-
-void Add::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
-{
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
-        return;
-    }
-    ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
-        return;
-    }
-    ElemwiseCore::dispatch(&add_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
-}
-
-void Sub::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
-{
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
-        return;
-    }
-    ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
-        return;
-    }
-    ElemwiseCore::dispatch(&sub_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
-}
-
-void Mul::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
-{
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
-        return;
-    }
-    ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
-        return;
-    }
-    if (ElemwiseCore::normalize_mul_shift(args)) {
-        ElemwiseCore::zero_output(args);
-        return;
-    }
-    ElemwiseCore::dispatch(&mul_select_kernel, args, mode, ElemwiseCore::mul_dual_core_threshold(args));
-}
 
 Div::~Div()
 {
@@ -782,164 +779,188 @@ void Div::reset_cache() noexcept
 
 void Div::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+    if (!ElemwiseBase::Impl::check_numeric(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_div_args(args, input0, input1, output, m_lut_data, m_lut_key)) {
+    if (!Impl::fill_args(*this, args, input0, input1, output)) {
         return;
     }
-    ElemwiseCore::dispatch(&div_select_kernel, args, mode, ElemwiseCore::div_dual_core_threshold(args));
+    ElemwiseBase::Impl::dispatch(&div_select_kernel, args, mode, Impl::dual_core_threshold(args));
 }
+
+struct Pow::Impl {
+    static ElemwiseBase::Impl::DualCoreThreshold dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+        return {64 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+};
 
 void Pow::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+    if (!ElemwiseBase::Impl::check_numeric(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+    if (!ElemwiseBase::Impl::fill_default_args(
+            args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(&pow_select_kernel, args, mode, ElemwiseCore::pow_dual_core_threshold(args));
+    ElemwiseBase::Impl::dispatch(&pow_select_kernel, args, mode, Impl::dual_core_threshold(args));
 }
+
+struct Mod::Impl {
+    static ElemwiseBase::Impl::DualCoreThreshold dual_core_threshold(const ElemwiseArgs &a)
+    {
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+        return {512 * static_cast<int>(dtype_sizeof(a.in_dtype)), 0, true};
+#else
+        (void)a;
+        return {0, 0, false};
+#endif
+    }
+};
 
 void Mod::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output)) {
+    if (!ElemwiseBase::Impl::check_numeric(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+    if (!ElemwiseBase::Impl::fill_default_args(
+            args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(&mod_select_kernel, args, mode, ElemwiseCore::mod_dual_core_threshold(args));
+    ElemwiseBase::Impl::dispatch(&mod_select_kernel, args, mode, Impl::dual_core_threshold(args));
 }
 
 void Min::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
     const TensorBase *inputs[2] = {input0, input1};
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output) ||
-        !ElemwiseContract::check_same_quant_exponent(op_name(), inputs, 2, output)) {
+    if (!Impl::check_numeric(op_name(), input0, input1, output) ||
+        !ElemwiseBase::check_same_quant_exponent(op_name(), inputs, 2, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&min_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&min_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Max::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
     const TensorBase *inputs[2] = {input0, input1};
-    if (!ElemwiseCore::check_numeric(op_name(), input0, input1, output) ||
-        !ElemwiseContract::check_same_quant_exponent(op_name(), inputs, 2, output)) {
+    if (!Impl::check_numeric(op_name(), input0, input1, output) ||
+        !ElemwiseBase::check_same_quant_exponent(op_name(), inputs, 2, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&max_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&max_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Equal::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+    if (!Impl::check_compare(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&equal_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Greater::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+    if (!Impl::check_compare(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(&greater_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&greater_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void GreaterOrEqual::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+    if (!Impl::check_compare(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(
-        &greater_or_equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&greater_or_equal_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Less::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+    if (!Impl::check_compare(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(&greater_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&greater_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void LessOrEqual::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_compare(op_name(), input0, input1, output)) {
+    if (!Impl::check_compare(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/true, /*commutative=*/false)) {
         return;
     }
-    ElemwiseCore::dispatch(
-        &greater_or_equal_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&greater_or_equal_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void And::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+    if (!Impl::check_logical(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&and_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&and_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Or::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+    if (!Impl::check_logical(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&or_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&or_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 void Xor::operator()(TensorBase *input0, TensorBase *input1, TensorBase *output, runtime_mode_t mode) const
 {
-    if (!ElemwiseCore::check_logical(op_name(), input0, input1, output)) {
+    if (!Impl::check_logical(op_name(), input0, input1, output)) {
         return;
     }
     ElemwiseArgs args;
-    if (!ElemwiseCore::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
+    if (!Impl::fill_default_args(args, input0, input1, output, /*force_swap=*/false, /*commutative=*/true)) {
         return;
     }
-    ElemwiseCore::dispatch(&xor_select_kernel, args, mode, ElemwiseCore::default_dual_core_threshold(args));
+    Impl::dispatch(&xor_select_kernel, args, mode, Impl::default_dual_core_threshold(args));
 }
 
 } // namespace base

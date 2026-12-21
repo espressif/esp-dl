@@ -235,6 +235,19 @@ inline T round_and_saturate(float v)
     constexpr int32_t kMax = std::numeric_limits<T>::max();
     return static_cast<T>(r > kMax ? kMax : r);
 }
+
+/**
+ * @brief Convert a uint64_t accumulator to float via hi/lo uint32_t split.
+ *
+ * Uses static_cast<float>(hi) * 2^32 + static_cast<float>(lo) to stay bit-exact
+ * with ESP32-P4 / ESP32-S3 PIE SIMD assembly and esp-ppq's _u64_to_fp32 for
+ * values >= 2^32 (where direct static_cast<float>(uint64_t) can differ by 1 ULP).
+ */
+inline float u64_to_f32(uint64_t val)
+{
+    return static_cast<float>(static_cast<uint32_t>(val >> 32)) * 4294967296.0f +
+        static_cast<float>(static_cast<uint32_t>(val));
+}
 // END_HOST_TEST_FLOAT_HELPERS
 
 namespace detail {

@@ -282,7 +282,7 @@ def _coalesce_elemwise_shapes(
     in1_shape: list[int],
     out_shape: list[int] | None = None,
 ) -> tuple[int, int, int]:
-    """Mirror C++ ElemwiseCore::fill_default_args dimension stripping and mask coalescing.
+    """Mirror C++ ElemwiseBase::Impl::fill_default_args dimension stripping and mask coalescing.
 
     Returns (output_d0, input0_d0, input1_d0).
     """

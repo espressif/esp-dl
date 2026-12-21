@@ -8,7 +8,9 @@ import pathlib
 
 from common import ESP_DL_DIR
 
-TITLE = "ElemwiseCore::try_dispatch_dual_core white-box invariants (P4 / S3 / ESP32)"
+TITLE = (
+    "ElemwiseBase::Impl::try_dispatch_dual_core white-box invariants (P4 / S3 / ESP32)"
+)
 EXTRA_FLAGS: list[str] = ["-std=c++20"]
 
 

@@ -75,6 +75,23 @@
 #define DL_LEFT_SHIFT(x, shift) (((shift) > 0) ? ((x) << (shift)) : ((x) >> -(shift)))
 #endif
 
+// Compiler optimization / codegen hints.
+// Note: GCC ignores function-level optimize() if only placed on the definition;
+// always apply DL_NO_FP_CONTRACT / DL_NO_ASSOCIATIVE_MATH to BOTH declaration and definition.
+#if defined(__GNUC__) && !defined(__clang__)
+#define DL_NO_FP_CONTRACT __attribute__((optimize("fp-contract=off")))
+#define DL_NO_ASSOCIATIVE_MATH __attribute__((optimize("no-associative-math")))
+#define DL_NO_UNROLL _Pragma("GCC unroll 1")
+#elif defined(__clang__)
+#define DL_NO_FP_CONTRACT
+#define DL_NO_ASSOCIATIVE_MATH
+#define DL_NO_UNROLL _Pragma("clang loop unroll(disable)")
+#else
+#define DL_NO_FP_CONTRACT
+#define DL_NO_ASSOCIATIVE_MATH
+#define DL_NO_UNROLL
+#endif
+
 namespace dl {
 /**
  * @brief Compute 2^exponent as an IEEE-754 float32 without 32-bit shift UB or float division.

@@ -9,8 +9,6 @@
 namespace dl {
 namespace base {
 
-struct ConvArgs;
-
 /**
  * @brief Base layer Conv operator responsible for argument preparation,
  *        dual-core dispatch, and self-contained kernel execution (both standard and depthwise Conv).
@@ -44,20 +42,11 @@ public:
     int group() const { return m_group; }
     activation_type_t activation() const { return m_activation; }
 
+protected:
+    // Defined privately in dl_base_conv.cpp; keeps ConvArgs and internal helpers out of this header.
+    struct Impl;
+
 private:
-    struct MacShiftOwner;
-
-    bool fill_args(ConvArgs &args,
-                   MacShiftOwner &mac_shift_owner,
-                   TensorBase *input,
-                   TensorBase *filter,
-                   TensorBase *bias,
-                   TensorBase *output) const;
-
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static bool try_dispatch_dual_core(dual_core_task_t fn, const ConvArgs &args, runtime_mode_t mode);
-#endif
-
     std::vector<int> m_pads;
     std::vector<int> m_dilations;
     std::vector<int> m_strides;

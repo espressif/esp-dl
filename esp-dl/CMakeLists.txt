@@ -74,7 +74,18 @@ set(requires        dl_fft
                     mbedtls
                     spi_flash)
 
+# Keep dl_conv_loop_c.cpp immediately before dl_conv_c.cpp in libesp-dl.a so ld
+# extracts both in a single archive pass with zero gap. Otherwise dl_conv_c.cpp
+# (alphabetically before dl_conv_loop_c.cpp) is deferred to a second pass ~27 KB
+# later, where conv_grid_row and depthwise/conv2d C kernels can alias mod 16 KB
+# on ESP32's 2-way 32 KB shared Flash/PSRAM cache.
+set(exclude_srcs    dl/base/kernel/dl_conv_loop_c.cpp
+                    dl/base/kernel/dl_conv_c.cpp)
+
 idf_component_register(SRC_DIRS ${src_dirs} EXCLUDE_SRCS ${exclude_srcs} INCLUDE_DIRS ${include_dirs} REQUIRES ${requires})
+target_sources(${COMPONENT_LIB} PRIVATE
+    dl/base/kernel/dl_conv_loop_c.cpp
+    dl/base/kernel/dl_conv_c.cpp)
 
 # Pack/strip must run AFTER every model component's CMakeLists has called
 # esp_dl_strip_add(). Same defer point as esp-dl_flasher (end of the
