@@ -315,3 +315,44 @@
     esp.vst.128.ip \qr1, \vector_ptr, 16
     esp.vst.128.ip \qr3, \vector_ptr, 16
 .endm
+
+/* Safe 128-bit unaligned tail load: skips reading the next 16B block when (ptr & 15) + rem <= 16.
+ * Explicitly restores SAR_BYTE = (ptr & 15) on the skip path because prior ops/stores overwrite it.
+ * advance=1 (default): advances \ptr by \rem on the cross-block path via `.xp` (elemwise).
+ * advance=0: preserves \ptr via `.ip 0` (reduce InnerReduce).
+ * Note: \tmp1 must be a PIE-encodable GPR (e.g. t3), while \tmp2 only uses RV32I ops (e.g. a7/t0).
+ * Clobbers: \tmp1, \tmp2, q1, SAR_BYTE. */
+.macro esp32p4_safe_tail_load dst_q, prev_q, ptr, rem, tmp1, tmp2, advance=1
+    andi \tmp1, \ptr, 15
+    add  \tmp2, \tmp1, \rem
+    addi \tmp2, \tmp2, -17
+    bgez \tmp2, .Lcross\@
+    esp.movx.w.sar.bytes \tmp1
+    esp.src.q \dst_q, \prev_q, \prev_q
+    j    .Ltail_ld_done\@
+.Lcross\@:
+    .if \advance
+    esp.ld.128.usar.xp q1, \ptr, \rem
+    .else
+    esp.ld.128.usar.ip q1, \ptr, 0
+    .endif
+    esp.src.q \dst_q, \prev_q, q1
+.Ltail_ld_done\@:
+.endm
+
+/* Precomputed-limit variant: \lim = 17 - \rem. Avoids repeating add+addi across 2 inputs. */
+.macro esp32p4_safe_tail_load_lim dst_q, prev_q, ptr, rem, lim, tmp1, advance=1
+    andi \tmp1, \ptr, 15
+    bge  \tmp1, \lim, .Lcross\@
+    esp.movx.w.sar.bytes \tmp1
+    esp.src.q \dst_q, \prev_q, \prev_q
+    j    .Ltail_ld_done\@
+.Lcross\@:
+    .if \advance
+    esp.ld.128.usar.xp q1, \ptr, \rem
+    .else
+    esp.ld.128.usar.ip q1, \ptr, 0
+    .endif
+    esp.src.q \dst_q, \prev_q, q1
+.Ltail_ld_done\@:
+.endm

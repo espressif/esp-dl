@@ -1,5 +1,5 @@
 #include "dl_esp32p4_s16.S"
-#include "dl_esp32p4_common.S"
+#include "dl_esp32p4_common.inc"
 
 
     .section .text.dl_esp32p4_s16_s16_requantize_linear, "ax", @progbits

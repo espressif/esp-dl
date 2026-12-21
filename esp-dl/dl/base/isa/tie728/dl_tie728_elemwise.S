@@ -3,6 +3,8 @@
  * Signature: void dl_tie728_<dtype>_<op>_<bcast>[_unaligned](void *args)
  */
 
+#include "dl_tie728_common.inc"
+
 .macro tie728_elemwise_s8_round_result output_v mac_shift tmp tmp_q1
     blti  \mac_shift, 1, 500f
     movi  \tmp, 257
@@ -452,36 +454,6 @@ dl_tie728_elemwise_store_exact:
 /* Caller a0 is saved once in tie728_elemwise_loop_init and restored once before retw.n. */
 .macro tie728_call_store helper
     call0 \helper
-.endm
-
-/* Safe 128-bit unaligned tail load: skips reading the next 16B block when (ptr & 15) + rem <= 16.
- * Explicitly restores SAR_BYTE = (ptr & 15) on the skip path.
- * Clobbers: \tmp1, \tmp2, q1, SAR_BYTE (preserves a7, a9). */
-.macro tie728_safe_tail_load dst_q, prev_q, ptr, rem, tmp1, tmp2
-    extui \tmp1, \ptr, 0, 4
-    add   \tmp2, \tmp1, \rem
-    addi  \tmp2, \tmp2, -17
-    bgez  \tmp2, .Lcross\@
-    wur.sar_byte \tmp1
-    ee.src.q \dst_q, \prev_q, \prev_q
-    j     .Ltail_ld_done\@
-.Lcross\@:
-    ee.ld.128.usar.xp q1, \ptr, \rem
-    ee.src.q \dst_q, \prev_q, q1
-.Ltail_ld_done\@:
-.endm
-
-/* Precomputed-limit variant: \lim = 17 - \rem. Avoids repeating add+addi across 2 inputs. */
-.macro tie728_safe_tail_load_lim dst_q, prev_q, ptr, rem, lim, tmp1
-    extui \tmp1, \ptr, 0, 4
-    bge   \tmp1, \lim, .Lcross\@
-    wur.sar_byte \tmp1
-    ee.src.q \dst_q, \prev_q, \prev_q
-    j     .Ltail_ld_done\@
-.Lcross\@:
-    ee.ld.128.usar.xp q1, \ptr, \rem
-    ee.src.q \dst_q, \prev_q, q1
-.Ltail_ld_done\@:
 .endm
 
 .macro tie728_unaligned_compute_vec bcast, op_macro

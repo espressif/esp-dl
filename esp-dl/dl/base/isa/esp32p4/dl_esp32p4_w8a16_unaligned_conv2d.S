@@ -1,5 +1,5 @@
 #include "dl_esp32p4_s16.S"
-#include "dl_esp32p4_common.S"
+#include "dl_esp32p4_common.inc"
 
 # ESP32-P4 W8A16 unaligned conv2d: int8 filter, int16 activations.
 # Handles input/output pointers that are not 16-byte aligned, and channel

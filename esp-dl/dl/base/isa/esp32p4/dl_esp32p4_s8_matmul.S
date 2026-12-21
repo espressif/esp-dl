@@ -59,7 +59,7 @@ dl_esp32p4_s8_matmul_kn:
 
     # Prologue: B[0] and broadcast A[0]
     # Inner K uses esp.lp.setup (same zero-overhead loop as 1x1 Conv).
-    # Count register must be PIE-capable (not t0-t2). Label sits on the
+    # Count register uses 5-bit RV32 rs1 (any GPR). Label sits on the
     # last instruction of the body. Count 0 is skipped with beqz.
     esp.vld.128.xp q0, a0, t4
     esp.vldbc.8.ip q1, a1, VLDBC_8_STEP
