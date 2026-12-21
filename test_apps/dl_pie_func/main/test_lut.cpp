@@ -2,11 +2,13 @@
 
 #include "dl_base_lut.hpp"
 #include "dl_math.hpp"
+#include "dl_module_log.hpp"
 #include "dl_tool.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "unity.h"
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -398,8 +400,22 @@ TEST_CASE("Test base s16 LUT nearest-neighbor: speed", "[pie][lut]")
 
 TEST_CASE("Test math fast_sigmoidf: int8 saturation boundary", "[pie][math]")
 {
-    const float edge_inputs[] = {
-        -INFINITY, -88.0f, -18.0f, 0.0f, 16.64f, 16.75f, 17.0f, 17.25f, 17.328f, 17.33f, 18.0f, INFINITY};
+    const float edge_inputs[] = {-INFINITY,
+                                 -89.0f,
+                                 -88.5f,
+                                 -88.0f,
+                                 -18.0f,
+                                 0.0f,
+                                 16.25f,
+                                 16.5f,
+                                 16.64f,
+                                 16.75f,
+                                 17.0f,
+                                 17.25f,
+                                 17.328f,
+                                 17.33f,
+                                 18.0f,
+                                 INFINITY};
     for (float x : edge_inputs) {
         const float expected = static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
         const float actual = dl::math::fast_sigmoidf(x);
@@ -411,7 +427,10 @@ TEST_CASE("Test math fast_sigmoidf: int8 saturation boundary", "[pie][math]")
             expected_bits > actual_bits ? expected_bits - actual_bits : actual_bits - expected_bits;
         TEST_ASSERT_TRUE_MESSAGE(ulp_diff <= 1u, "fast_sigmoidf edge input exceeded 1 ULP");
     }
-    TEST_ASSERT_TRUE(std::isnan(dl::math::fast_sigmoidf(NAN)));
+    const float nan_out = dl::math::fast_sigmoidf(NAN);
+    uint32_t nan_bits = 0;
+    std::memcpy(&nan_bits, &nan_out, sizeof(nan_bits));
+    TEST_ASSERT_TRUE_MESSAGE((nan_bits & 0x7fffffffu) > 0x7f800000u, "fast_sigmoidf(NAN) did not propagate NaN");
 
     for (int in_exp = -12; in_exp <= 4; ++in_exp) {
         const float input_scale = DL_SCALE(in_exp);
@@ -434,6 +453,48 @@ TEST_CASE("Test math fast_sigmoidf: int8 saturation boundary", "[pie][math]")
                 dl::tool::truncate(fast_w, dl::tool::round(fast_sig * x * output_scale));
                 TEST_ASSERT_EQUAL_INT8_MESSAGE(ref_w, fast_w, "int8 Swish mismatch vs double reference");
             }
+        }
+    }
+}
+
+TEST_CASE("Test module log fast_logf: special values and ULP", "[pie][math]")
+{
+    const float special_inputs[] = {-INFINITY, -1.0f, -0.0f, 0.0f, 1e-40f, 1.0f, FLT_MAX, INFINITY};
+    for (float x : special_inputs) {
+        const float expected = logf(x);
+        const float actual = dl::module::Log::fast_logf(x);
+        uint32_t expected_bits = 0;
+        uint32_t actual_bits = 0;
+        std::memcpy(&expected_bits, &expected, sizeof(expected_bits));
+        std::memcpy(&actual_bits, &actual, sizeof(actual_bits));
+        if ((expected_bits & 0x7fffffffu) > 0x7f800000u) {
+            TEST_ASSERT_TRUE_MESSAGE((actual_bits & 0x7fffffffu) > 0x7f800000u,
+                                     "fast_logf did not return NaN for invalid input");
+        } else {
+            const uint32_t ulp_diff =
+                expected_bits > actual_bits ? expected_bits - actual_bits : actual_bits - expected_bits;
+            TEST_ASSERT_TRUE_MESSAGE(ulp_diff <= 2u, "fast_logf special input exceeded 2 ULP");
+        }
+    }
+    const float nan_out = dl::module::Log::fast_logf(NAN);
+    uint32_t nan_bits = 0;
+    std::memcpy(&nan_bits, &nan_out, sizeof(nan_bits));
+    TEST_ASSERT_TRUE_MESSAGE((nan_bits & 0x7fffffffu) > 0x7f800000u, "fast_logf(NAN) did not propagate NaN");
+
+    for (int exp = -126; exp <= 127; exp += 3) {
+        for (int mant = 0; mant < 64; ++mant) {
+            const uint32_t bits = (static_cast<uint32_t>(exp + 127) << 23) | (static_cast<uint32_t>(mant) << 17);
+            float x = 0.0f;
+            std::memcpy(&x, &bits, sizeof(x));
+            const float expected = static_cast<float>(std::log(static_cast<double>(x)));
+            const float actual = dl::module::Log::fast_logf(x);
+            uint32_t expected_bits = 0;
+            uint32_t actual_bits = 0;
+            std::memcpy(&expected_bits, &expected, sizeof(expected_bits));
+            std::memcpy(&actual_bits, &actual, sizeof(actual_bits));
+            const uint32_t ulp_diff =
+                expected_bits > actual_bits ? expected_bits - actual_bits : actual_bits - expected_bits;
+            TEST_ASSERT_TRUE_MESSAGE(ulp_diff <= 2u, "fast_logf normal input exceeded 2 ULP");
         }
     }
 }

@@ -190,8 +190,8 @@ void mat_vecs_dotprod(int8_t *matrix, int8_t *vectors, int16_t *result, int rows
         return;
     }
 #elif CONFIG_PIE_V1_BOOST
-    if (cols > 0 && cols % 16 == 0 && shift > 0 && rows > 0 && vectors_num > 0) {
-        __attribute__((aligned(16))) int64_t rounding_offset = shift > 0 ? (1 << (shift - 1)) : 0;
+    if (cols > 0 && cols % 16 == 0 && shift >= 0 && shift <= 31 && rows > 0 && vectors_num > 0) {
+        __attribute__((aligned(16))) int64_t rounding_offset = shift > 0 ? ((int64_t)1 << (shift - 1)) : 0;
         Tie728MatVecsArgs args = {result, matrix, vectors, &rounding_offset, shift, cols, rows, vectors_num};
         dl_tie728_mat_vecs_i8k8o16(&args);
         return;

@@ -56,7 +56,7 @@ dl_tie728_dotprod_i8k8o16:
  * The argument block is:
  *   0 output, 4 matrix, 8 vectors, 12 rounding_offset,
  *   16 shift, 20 cols, 24 rows, 28 vectors_num.
- * Preconditions: cols > 0, cols % 16 == 0, shift >= 0.
+ * Preconditions: cols > 0, cols % 16 == 0, rows > 0, vectors_num > 0, 0 <= shift <= 31.
  *
  * This keeps the exact dl_tie728_dotprod_i8k8o16 accumulator setup,
  * right shift and saturation, but amortizes the C++/windowed-call overhead

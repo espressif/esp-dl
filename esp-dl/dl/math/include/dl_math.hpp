@@ -202,6 +202,17 @@ inline float sigmoid(float x)
     return 1.0 / (1.0 + expf(-x));
 }
 
+#if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
+// Keep the libm fallback out of the hot inline path so the polynomial loop
+// keeps its hoisted constants and has no spills around the call.
+// Use double exp so subnormal outputs in (-103.97, -88.72] do not underflow
+// via expf(-x) overflow to +inf.
+__attribute__((noinline, cold)) inline float fast_sigmoidf_negative_slow(float x)
+{
+    return static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
+}
+#endif
+
 inline float fast_sigmoidf(float x)
 {
 #if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
@@ -209,9 +220,11 @@ inline float fast_sigmoidf(float x)
         return 1.0f;
     }
     if (x <= -88.0f) {
-        return 0.0f;
+        return fast_sigmoidf_negative_slow(x);
     }
-    if (!(x == x)) {
+    uint32_t x_bits;
+    __asm__("rfr %0, %1" : "=a"(x_bits) : "f"(x));
+    if (__builtin_expect((x_bits & 0x7fffffffu) > 0x7f800000u, 0)) {
         return x;
     }
     const float z = -x;
@@ -230,9 +243,10 @@ inline float fast_sigmoidf(float x)
     float pow2;
     __asm__("wfr %0, %1" : "=f"(pow2) : "a"(pow2_bits));
     const float t = p * pow2;
-    // In the saturation region (t <= 2^-24, ~x in [16.64, 18)), 1.0f + t rounds to 1.0f,
-    // which would collapse 1/(1+t) to 1.0f instead of 0x3f7fffff for x < 17.33.
-    if (t <= 0x1p-24f) {
+    // For t <= 2^-13, t^2 <= 2^-26, a quarter ulp of [0.5, 1). Since
+    // 1/(1+t) = 1 - t + t^2 + O(t^3), 1.0f - t stays within 1 ulp of 1/(1+t)
+    // (measured max 1 ulp on ESP32-S3 sweeps; not claimed correctly rounded).
+    if (t <= 0x1p-13f) {
         return 1.0f - t;
     }
     const float denom = 1.0f + t;

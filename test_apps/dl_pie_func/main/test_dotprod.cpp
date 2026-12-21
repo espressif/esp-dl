@@ -296,7 +296,7 @@ TEST_CASE("Test dl base mat_vecs s8 PIE v1: S3 boundary sizes", "[pie][dotprod]"
     const int cols_cases[] = {16, 32, 48, 64, 80, 96, 112};
     const int rows_cases[] = {1, 7, 240};
     const int vectors_cases[] = {1, 2, 3, 5};
-    const int shifts[] = {1, 7, 15};
+    const int shifts[] = {0, 1, 7, 15, 16, 31};
 
     for (int cols : cols_cases) {
         for (int rows : rows_cases) {
