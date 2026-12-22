@@ -1,320 +1,188 @@
 #pragma once
 
 #include "dl_base.hpp"
+#include "dl_tensor_base.hpp"
+#include <climits>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace dl {
 namespace base {
 
 /**
- * @brief Compute the sum of squares (L2 norm without the final sqrt) of int8 elements.
+ * @brief Shared non-polymorphic base for all per-operator Reduce executors.
  *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int32_t to avoid overflow.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of squares (int32_t).
+ * Holds reduction axis attributes and shape helpers; private argument filling
+ * and dual-core dispatch live in ReduceBase::Impl inside dl_base_reduce.cpp.
  */
-int32_t reduce_l2(int8_t *input, int32_t size, int32_t stride);
+class ReduceBase {
+public:
+    uint32_t get_reduce_mask(int ndim) const;
+    std::vector<int> get_output_shape(const std::vector<int> &input_shape) const;
 
-/**
- * @brief Compute the sum of squares (L2 norm without the final sqrt) of int16 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int64_t to avoid overflow
- * (each int16 square can reach ~2^30).
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of squares (int64_t).
- */
-int64_t reduce_l2(int16_t *input, int32_t size, int32_t stride);
+    int keepdims() const { return m_keepdims; }
+    int noop_with_empty_axes() const { return m_noop_with_empty_axes; }
+    const std::vector<int> &axes() const { return m_axes; }
 
-/**
- * @brief Compute the sum of squares (L2 norm without the final sqrt) of float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. No SIMD acceleration is available for the float path.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a 4-way unrolled scalar
- *               path is taken.
- * @return Sum of squares (float).
- */
-float reduce_l2(float *input, int32_t size, int32_t stride);
+protected:
+    // Defined privately in dl_base_reduce.cpp; keeps ReduceArgs and internal helpers out of this header.
+    struct Impl;
 
-/**
- * @brief Find the maximum value among int8 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to INT8_MIN.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Maximum element value (int8_t).
- */
-int8_t reduce_max(int8_t *input, int32_t size, int32_t stride);
+    ReduceBase(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        m_keepdims(keepdims), m_noop_with_empty_axes(noop_with_empty_axes), m_axes(std::move(axes))
+    {
+    }
+    ~ReduceBase() = default;
 
-/**
- * @brief Find the maximum value among int16 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to INT16_MIN.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Maximum element value (int16_t).
- */
-int16_t reduce_max(int16_t *input, int32_t size, int32_t stride);
+    ReduceBase(const ReduceBase &) = default;
+    ReduceBase &operator=(const ReduceBase &) = default;
+    ReduceBase(ReduceBase &&) noexcept = default;
+    ReduceBase &operator=(ReduceBase &&) noexcept = default;
 
-/**
- * @brief Find the minimum value among int8 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running minimum to INT8_MAX.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Minimum element value (int8_t).
- */
-int8_t reduce_min(int8_t *input, int32_t size, int32_t stride);
+    int m_keepdims;
+    int m_noop_with_empty_axes;
+    std::vector<int> m_axes;
+};
 
-/**
- * @brief Find the minimum value among int16 elements.
+/* ==========================================================================
+ * Per-Operator Base Executors (10 classes aligned 1-to-1 with dl::module::*)
  *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running minimum to INT16_MAX.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Minimum element value (int16_t).
- */
-int16_t reduce_min(int16_t *input, int32_t size, int32_t stride);
+ * Each operator references only its own reduce_<op>_select_kernel so
+ * --gc-sections automatically strips unused operators and kernels even
+ * without spec strip.
+ * ========================================================================== */
 
-/**
- * @brief Find the maximum value among float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to -INFINITY.
- * No SIMD acceleration is available for the float path.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a 4-way unrolled scalar
- *               path is taken.
- * @return Maximum element value (float).
- */
-float reduce_max(float *input, int32_t size, int32_t stride);
+class ReduceSum : public ReduceBase {
+public:
+    ReduceSum(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Find the minimum value among float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running minimum to INFINITY.
- * No SIMD acceleration is available for the float path.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a 4-way unrolled scalar
- *               path is taken.
- * @return Minimum element value (float).
- */
-float reduce_min(float *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceSum"; }
+};
 
-/**
- * @brief Find the element with the maximum absolute value among int8 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to 0.
- * Handles INT8_MIN specially: since |INT8_MIN| = 128 does not fit in a positive
- * int8_t, it is clamped to INT8_MAX (127). For all other negative values the
- * standard negation is used.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Maximum absolute element value (int8_t, non-negative).
- */
-int8_t reduce_abs_max(int8_t *input, int32_t size, int32_t stride);
+class ReduceMean : public ReduceBase {
+public:
+    ReduceMean(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Find the element with the maximum absolute value among int16 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to 0.
- * Handles INT16_MIN specially: since |INT16_MIN| does not fit in a positive
- * int16_t, it is clamped to INT16_MAX. For all other negative values the
- * standard negation is used.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Maximum absolute element value (int16_t, non-negative).
- */
-int16_t reduce_abs_max(int16_t *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceMean"; }
 
-/**
- * @brief Find the element with the maximum absolute value among float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. Initialises the running maximum to 0.0f. Uses fabsf()
- * to compute the absolute value of each element.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a 4-way unrolled scalar
- *               path is taken.
- * @return Maximum absolute element value (float, non-negative).
- */
-float reduce_abs_max(float *input, int32_t size, int32_t stride);
+protected:
+    struct Impl;
+};
 
-/**
- * @brief Compute the sum of int8 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int32_t to avoid overflow.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of elements (int32_t).
- */
-int32_t reduce_sum(int8_t *input, int32_t size, int32_t stride);
+class ReduceMax : public ReduceBase {
+public:
+    ReduceMax(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Compute the sum of int16 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int64_t to avoid overflow.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of elements (int64_t).
- */
-int64_t reduce_sum(int16_t *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceMax"; }
+};
 
-/**
- * @brief Compute the sum of float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. No SIMD acceleration is available for the float path.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a 4-way unrolled scalar
- *               path is taken.
- * @return Sum of elements (float).
- */
-float reduce_sum(float *input, int32_t size, int32_t stride);
+class ReduceMin : public ReduceBase {
+public:
+    ReduceMin(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Compute the L1 norm (sum of absolute values) of int8 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int32_t to avoid overflow.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of absolute values (int32_t).
- */
-int32_t reduce_l1(int8_t *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceMin"; }
+};
 
-/**
- * @brief Compute the L1 norm (sum of absolute values) of int16 elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. The result is accumulated as int64_t to avoid overflow.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a fast SIMD path may be taken.
- * @return Sum of absolute values (int64_t).
- */
-int64_t reduce_l1(int16_t *input, int32_t size, int32_t stride);
+class ReduceL1 : public ReduceBase {
+public:
+    ReduceL1(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Compute the L1 norm (sum of absolute values) of float elements.
- *
- * Scans @p size elements starting from @p input, advancing by @p stride elements
- * between each sample. No SIMD acceleration is available for the float path.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- *               When stride == 1 the elements are contiguous and a plain loop is taken.
- * @return Sum of absolute values (float).
- */
-float reduce_l1(float *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceL1"; }
+};
 
-/**
- * @brief Compute the mean of int8 elements.
- *
- * Internally calls reduce_sum() to get the int32_t sum, then rounds to the nearest
- * int8_t by adding half the size before division. This is a convenience wrapper
- * around reduce_sum(); the module-level ReduceMean provides full quantization-aware
- * mean computation.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- * @return Mean value rounded to nearest (int8_t).
- */
-int8_t reduce_mean(int8_t *input, int32_t size, int32_t stride);
+class ReduceL2 : public ReduceBase {
+public:
+    ReduceL2(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
 
-/**
- * @brief Compute the mean of int16 elements.
- *
- * Internally calls reduce_sum() to get the int64_t sum, then rounds to the nearest
- * int16_t by adding half the size before division. This is a convenience wrapper
- * around reduce_sum(); the module-level ReduceMean provides full quantization-aware
- * mean computation.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- * @return Mean value rounded to nearest (int16_t).
- */
-int16_t reduce_mean(int16_t *input, int32_t size, int32_t stride);
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceL2"; }
+};
 
-/**
- * @brief Compute the mean of float elements.
- *
- * Internally calls reduce_sum() and divides by @p size. This is a convenience
- * wrapper around reduce_sum(); the module-level ReduceMean provides full
- * quantization-aware mean computation for quantized types.
- *
- * @param input Pointer to the first element.
- * @param size  Number of elements to reduce.
- * @param stride Spacing between consecutive elements in memory.
- * @return Mean value (float).
- */
-float reduce_mean(float *input, int32_t size, int32_t stride);
+class ReduceSumSquare : public ReduceBase {
+public:
+    ReduceSumSquare(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
+
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceSumSquare"; }
+
+protected:
+    struct Impl;
+};
+
+class ReduceProd : public ReduceBase {
+public:
+    ReduceProd(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
+
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceProd"; }
+};
+
+class ReduceLogSum : public ReduceBase {
+public:
+    ReduceLogSum(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
+
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceLogSum"; }
+};
+
+class ReduceLogSumExp : public ReduceBase {
+public:
+    ReduceLogSumExp(int keepdims = 1, int noop_with_empty_axes = 0, std::vector<int> axes = {}) :
+        ReduceBase(keepdims, noop_with_empty_axes, std::move(axes))
+    {
+    }
+    ~ReduceLogSumExp();
+
+    ReduceLogSumExp(const ReduceLogSumExp &) = delete;
+    ReduceLogSumExp &operator=(const ReduceLogSumExp &) = delete;
+
+    ReduceLogSumExp(ReduceLogSumExp &&other) noexcept;
+    ReduceLogSumExp &operator=(ReduceLogSumExp &&other) noexcept;
+
+    void operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode = RUNTIME_MODE_AUTO) const;
+    static constexpr const char *op_name() { return "ReduceLogSumExp"; }
+    void reset_cache() noexcept;
+
+protected:
+    struct Impl;
+
+private:
+    mutable float *m_exp_table = nullptr;
+    mutable int m_exp_exponent = INT_MIN;
+};
 
 } // namespace base
 } // namespace dl

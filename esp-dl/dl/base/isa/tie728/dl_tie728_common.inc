@@ -322,3 +322,153 @@
     ee.src.q \dst_q, \prev_q, q1
 .Ltail_ld_done\@:
 .endm
+
+/* ==========================================================================
+ * 5. 64-bit Cold-Path Fixed-Point Helpers (LayerNorm & RMSNorm)
+ * ========================================================================== */
+
+/* 64-bit signed HALF_UP right shift: (hi:lo) = floor((hi:lo) / 2^sh + 0.5), sh in [0, 31]; no-op if sh <= 0. */
+.macro s3_round_shift64_hu lo, hi, sh, tmp1, tmp2
+    blti   \sh, 1, 90f
+    ssr    \sh
+    src    \tmp1, \hi, \lo              // q_lo = ((hi << 32) | lo) >> sh
+    sra    \hi, \hi                     // q_hi = hi >>a sh
+    addi   \tmp2, \sh, -1
+    ssr    \tmp2
+    srl    \tmp2, \lo                   // lo >> (sh - 1)
+    extui  \tmp2, \tmp2, 0, 1           // round_bit
+    add.n  \lo, \tmp1, \tmp2            // q_lo += round_bit
+    saltu  \tmp2, \lo, \tmp2            // carry
+    add.n  \hi, \hi, \tmp2              // q_hi += carry
+90:
+.endm
+
+/* Saturate signed 64-bit (hi:lo) into [min_imm, max_imm], result in lo. */
+.macro s3_sat64 lo, hi, min_imm, max_imm, tmp1, tmp2
+    srai   \tmp1, \lo, 31
+    bne    \hi, \tmp1, 91f
+    movi   \tmp1, \min_imm
+    movi   \tmp2, \max_imm
+    max    \lo, \lo, \tmp1
+    min    \lo, \lo, \tmp2
+    j      92f
+91:
+    movi   \lo, \max_imm
+    bgez   \hi, 92f
+    movi   \lo, \min_imm
+92:
+.endm
+
+/* Saturating 64-bit left shift by lshift in [1, 31] into [-2^61, 2^61] (assumes |hi:lo| < 2^46).
+ * Matches C++/esp-ppq: clamp(acc, -2^(61-L), 2^(61-L)-1) << L (with overflow -> +-2^61). */
+.macro s3_lshift64_sat61 lo, hi, lshift, tmp1, tmp2
+    slli   \tmp1, \hi, 2
+    srli   \tmp2, \lo, 30
+    or     \tmp1, \tmp1, \tmp2          // top = acc[61:30]
+    movi   \tmp2, 31
+    sub    \tmp2, \tmp2, \lshift        // 31 - L in [0, 30]
+    ssr    \tmp2
+    sra    \tmp1, \tmp1                 // q = acc >>a (61 - L)
+    srai   \tmp2, \hi, 31               // s = sign(acc) in {0, -1}
+    bne    \tmp1, \tmp2, 94f
+    ssl    \lshift                      // SAR = 32 - L
+    src    \hi, \hi, \lo                // new_hi = (hi << L) | (lo >>u (32 - L))
+    sll    \lo, \lo                     // new_lo = lo << L
+    j      95f
+94:
+    movi.n \lo, 0
+    movi   \hi, 0x20000000              // +2^61
+    beqz   \tmp2, 95f
+    movi   \hi, 0xe0000000              // -2^61
+95:
+.endm
+
+/* Initialize q4 = INT16_MAX (all lanes), q5 = INT16_MIN (all lanes). Clobbers: a11. */
+.macro tie728_init_minmax_s16
+    movi   a11, 0x7fff7fff
+    ee.movi.32.q q4, a11, 0
+    ee.movi.32.q q4, a11, 1
+    ee.movi.32.q q4, a11, 2
+    ee.movi.32.q q4, a11, 3
+    movi   a11, 0x80008000
+    ee.movi.32.q q5, a11, 0
+    ee.movi.32.q q5, a11, 1
+    ee.movi.32.q q5, a11, 2
+    ee.movi.32.q q5, a11, 3
+.endm
+
+/* Horizontal min(q4) -> min_off(sp), max(q5) -> max_off(sp) for s16. Clobbers: a11, a12, q1, q2, SAR_BYTE. */
+.macro tie728_reduce_minmax_s16 min_off, max_off
+    movi.n a11, 8
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s16 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s16 q5, q5, q2
+    movi.n a11, 4
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s16 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s16 q5, q5, q2
+    movi.n a11, 2
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s16 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s16 q5, q5, q2
+    ee.movi.32.a q4, a11, 0
+    sext a11, a11, 15
+    s32i a11, sp, \min_off
+    ee.movi.32.a q5, a12, 0
+    sext a12, a12, 15
+    s32i a12, sp, \max_off
+.endm
+
+/* Initialize q4 = INT8_MAX (all lanes), q5 = INT8_MIN (all lanes). Clobbers: a11. */
+.macro tie728_init_minmax_s8
+    movi   a11, 0x7f7f7f7f
+    ee.movi.32.q q4, a11, 0
+    ee.movi.32.q q4, a11, 1
+    ee.movi.32.q q4, a11, 2
+    ee.movi.32.q q4, a11, 3
+    movi   a11, 0x80808080
+    ee.movi.32.q q5, a11, 0
+    ee.movi.32.q q5, a11, 1
+    ee.movi.32.q q5, a11, 2
+    ee.movi.32.q q5, a11, 3
+.endm
+
+/* Horizontal min(q4) -> min_off(sp), max(q5) -> max_off(sp) for s8. Clobbers: a11, a12, q1, q2, SAR_BYTE. */
+.macro tie728_reduce_minmax_s8 min_off, max_off
+    movi.n a11, 8
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s8 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s8 q5, q5, q2
+    movi.n a11, 4
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s8 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s8 q5, q5, q2
+    movi.n a11, 2
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s8 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s8 q5, q5, q2
+    movi.n a11, 1
+    wur.sar_byte a11
+    ee.src.q q1, q4, q4
+    ee.vmin.s8 q4, q4, q1
+    ee.src.q q2, q5, q5
+    ee.vmax.s8 q5, q5, q2
+    ee.movi.32.a q4, a11, 0
+    sext a11, a11, 7
+    s32i a11, sp, \min_off
+    ee.movi.32.a q5, a12, 0
+    sext a12, a12, 7
+    s32i a12, sp, \max_off
+.endm

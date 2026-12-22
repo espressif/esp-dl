@@ -76,6 +76,7 @@ def compile_and_run(
         "g++",
         "-std=c++17",
         "-O2",
+        "-UNDEBUG",
         "-Wall",
         "-Wextra",
         "-Werror",

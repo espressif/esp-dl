@@ -356,3 +356,77 @@
     esp.src.q \dst_q, \prev_q, q1
 .Ltail_ld_done\@:
 .endm
+
+/* ==========================================================================
+ * 64-bit Cold-Path Fixed-Point Helpers (LayerNorm & RMSNorm)
+ * ========================================================================== */
+
+/* 64-bit signed HALF_EVEN right shift: (hi:lo) = round_half_even((hi:lo) / 2^sh), sh in [0, 31]; no-op if sh <= 0. */
+.macro p4_round_shift64_he lo, hi, sh, tmp1, tmp2, tmp3
+    blez  \sh, 90f
+    li    \tmp1, 32
+    sub   \tmp1, \tmp1, \sh
+    srl   \tmp2, \lo, \sh
+    sll   \tmp3, \hi, \tmp1
+    or    \tmp2, \tmp2, \tmp3           // q_lo
+    sra   \hi,   \hi, \sh               // q_hi
+    addi  \tmp1, \sh, -1
+    li    \tmp3, 1
+    sll   \tmp3, \tmp3, \tmp1           // half = 1u << (sh - 1)
+    slli  \tmp1, \tmp3, 1
+    addi  \tmp1, \tmp1, -1              // mask = (half << 1) - 1
+    and   \lo,   \lo, \tmp1             // rem = lo & mask
+    andi  \tmp1, \tmp2, 1               // lsb = q_lo & 1
+    add   \lo,   \lo, \tmp1             // rem + lsb
+    sltu  \tmp1, \tmp3, \lo             // inc = (half <u (rem + lsb))
+    add   \lo,   \tmp2, \tmp1
+    sltu  \tmp1, \lo, \tmp1             // carry
+    add   \hi,   \hi, \tmp1
+90:
+.endm
+
+/* Saturate signed 64-bit (hi:lo) into [min_imm, max_imm], result in lo. */
+.macro p4_sat64 lo, hi, min_imm, max_imm, tmp1
+    srai  \tmp1, \lo, 31
+    bne   \hi, \tmp1, 91f
+    li    \tmp1, \min_imm
+    bge   \lo, \tmp1, 92f
+    mv    \lo, \tmp1
+    j     93f
+92:
+    li    \tmp1, \max_imm
+    ble   \lo, \tmp1, 93f
+    mv    \lo, \tmp1
+    j     93f
+91:
+    li    \lo, \max_imm
+    bgez  \hi, 93f
+    li    \lo, \min_imm
+93:
+.endm
+
+/* Saturating 64-bit left shift by lshift in [1, 31] into [-2^61, 2^61] (assumes |hi:lo| < 2^46).
+ * Matches C++/esp-ppq: clamp(acc, -2^(61-L), 2^(61-L)-1) << L (with overflow -> +-2^61). */
+.macro p4_lshift64_sat61 lo, hi, lshift, tmp1, tmp2
+    slli  \tmp1, \hi, 2
+    srli  \tmp2, \lo, 30
+    or    \tmp1, \tmp1, \tmp2           // top = acc[61:30]
+    li    \tmp2, 31
+    sub   \tmp2, \tmp2, \lshift         // 31 - L in [0, 30]
+    sra   \tmp1, \tmp1, \tmp2           // q = acc >>a (61 - L)
+    srai  \tmp2, \hi, 31                // s = sign(acc) in {0, -1}
+    bne   \tmp1, \tmp2, 94f
+    li    \tmp1, 32
+    sub   \tmp1, \tmp1, \lshift         // 32 - L in [1, 31]
+    sll   \hi,   \hi, \lshift
+    srl   \tmp1, \lo, \tmp1
+    or    \hi,   \hi, \tmp1
+    sll   \lo,   \lo, \lshift
+    j     95f
+94:
+    li    \lo,   0
+    lui   \hi,   0x20000                // +2^61
+    beqz  \tmp2, 95f
+    lui   \hi,   0xe0000                // -2^61
+95:
+.endm

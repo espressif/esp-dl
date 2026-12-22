@@ -140,23 +140,7 @@ void dl_esp32p4_s16_attention_pv_qacc(float *acc,
 void dl_esp32p4_s8_matmul_kn(const void *args);
 void dl_esp32p4_s16_matmul_kn(const void *args);
 
-int32_t dl_esp32p4_reduce_l2_s8_aligned(int8_t *input, int32_t size);
-int64_t dl_esp32p4_reduce_l2_s16_aligned(int16_t *input, int32_t size);
-int8_t dl_esp32p4_reduce_max_s8_aligned(int8_t *input, int32_t size);
-int16_t dl_esp32p4_reduce_max_s16_aligned(int16_t *input, int32_t size);
-int8_t dl_esp32p4_reduce_min_s8_aligned(int8_t *input, int32_t size);
-int16_t dl_esp32p4_reduce_min_s16_aligned(int16_t *input, int32_t size);
-int8_t dl_esp32p4_reduce_abs_max_s8_aligned(int8_t *input, int32_t size);
-int16_t dl_esp32p4_reduce_abs_max_s16_aligned(int16_t *input, int32_t size);
-int32_t dl_esp32p4_reduce_sum_s8_aligned(int8_t *input, int32_t size);
-int64_t dl_esp32p4_reduce_sum_s16_aligned(int16_t *input, int32_t size);
-int32_t dl_esp32p4_reduce_l1_s8_aligned(int8_t *input, int32_t size);
-int64_t dl_esp32p4_reduce_l1_s16_aligned(int16_t *input, int32_t size);
-
 void dl_esp32p4_s8_avg_pool2d_hwc_sum(int32_t *buffer_ptr, int8_t *input_ptr, void *args_ptr);
-
-void dl_esp32p4_rmsnorm_s8(int8_t *output, int8_t *input, float *scale, float *rms, int n);
-void dl_esp32p4_rmsnorm_s16(int16_t *output, int16_t *input, float *scale, float *rms, int n);
 
 /* LUT API */
 void dl_esp32p4_s8_lut(int8_t *output, int8_t *input, int32_t n_8, int8_t *table);

@@ -10,7 +10,7 @@
    当前裁剪规格处于 ``0.1`` 预览阶段：
 
    - **模块级裁剪**\ （``dl_module_register.inc``）已覆盖全部算子模块。
-   - **内核级精细裁剪**\ （``select/dl_<op>_select.inc`` 等表驱动内核选择表）已覆盖 ``Conv`` / ``Gemm`` / ``MatMul``\ （``conv`` 基础层）及 16 个二元逐元素算子（``add``、``sub``、``mul``、``div``、``pow``、``mod``、``equal``、``greater``、``greater_or_equal``、``less``、``less_or_equal``、``and``、``or``、``xor``、``min``、``max`` 基础层），后续将逐步扩展到更多算子。
+   - **内核级精细裁剪**\ （``select/dl_<op>_select.inc`` 等表驱动内核选择表）已覆盖 ``Conv`` / ``Gemm`` / ``MatMul``\ （``conv`` 基础层）、16 个二元逐元素算子（``add``、``sub``、``mul``、``div``、``pow``、``mod``、``equal``、``greater``、``greater_or_equal``、``less``、``less_or_equal``、``and``、``or``、``xor``、``min``、``max`` 基础层）、10 个归约算子（``reduce_l1``、``reduce_l2``、``reduce_log_sum``、``reduce_log_sum_exp``、``reduce_max``、``reduce_mean``、``reduce_min``、``reduce_prod``、``reduce_sum``、``reduce_sum_square`` 基础层）、``LayerNormalization``\ （``layernorm``）、``LpNormalization``\ （``lpnorm``）与 ``RMSNormalization``\ （``rmsnorm``），后续将逐步扩展到更多算子。
 
 .. contents::
    :local:
@@ -33,7 +33,7 @@
 
      - ``dl_compile_req.yml``：本次构建最终生效的合并需求清单（便于审计与排查）。
      - ``dl_module_register.inc``：仅包含所需算子的反序列化注册表。
-     - ``select/dl_<op>_select.inc``\ （如 ``select/dl_conv_select.inc``、``select/dl_add_select.inc`` 等）：仅包含所需基础层内核的查表项。
+     - ``select/dl_<op>_select.inc``\ （如 ``select/dl_conv_select.inc``、``select/dl_add_select.inc``、``select/dl_reduce_mean_select.inc``、``select/dl_layernorm_select.inc``、``select/dl_lpnorm_select.inc``、``select/dl_rmsnorm_select.inc`` 等）：仅包含所需基础层内核的查表项。
 
    在随后的链接阶段，未被引用的 C++ 算子与汇编内核会随各自的独立 section 被链接器自动回收。
 
@@ -311,7 +311,7 @@ ESP-DL 按物理指令集能力将当前支持的 9 款芯片划分为 **5 组 I
    * - 未知键校验
      - 模块条目中仅允许出现 ``register`` 与 ``kernels`` 两个键，任何拼错或未知键都会在配置阶段直接报错退出，防止静默退化为全量表。
    * - ``bases.<base>``
-     - 直接向指定基础层（当前支持 ``conv`` 及 ``add`` / ``sub`` / ``mul`` / ``div`` / ``pow`` / ``mod`` / ``equal`` / ``greater`` / ``greater_or_equal`` / ``less`` / ``less_or_equal`` / ``and`` / ``or`` / ``xor`` / ``min`` / ``max``）追加内核列表（支持 ``all``、``null``、``[]`` 或具体内核名列表），不注册任何 ``Module``。
+     - 直接向指定基础层（当前支持 ``conv``、``add`` / ``sub`` / ``mul`` / ``div`` / ``pow`` / ``mod`` / ``equal`` / ``greater`` / ``greater_or_equal`` / ``less`` / ``less_or_equal`` / ``and`` / ``or`` / ``xor`` / ``min`` / ``max``、``reduce_l1`` / ``reduce_l2`` / ``reduce_log_sum`` / ``reduce_log_sum_exp`` / ``reduce_max`` / ``reduce_mean`` / ``reduce_min`` / ``reduce_prod`` / ``reduce_sum`` / ``reduce_sum_square``、``layernorm``、``lpnorm``、``rmsnorm``）追加内核列表（支持 ``all``、``null``、``[]`` 或具体内核名列表），不注册任何 ``Module``。
 
 CMake API 速查表
 ----------------
@@ -340,14 +340,14 @@ CMake API 速查表
    - **原因**：模型反序列化遇到了某个算子，但该算子未在最终生成的 ``dl_module_register.inc`` 中注册。
    - **排查**：检查 ``build/esp-idf/<esp-dl>/dl_compile_req.yml``，确认是否遗漏了某个 ``.espdl`` 模型文件，或在手写 ``.req.yml`` 时将该算子的 ``register`` 设为了 ``false``。
 
-3. **运行时报错** ``no <Op> kernel for packed key 0x....``（如 ``Conv``、``Add``）
+3. **运行时报错** ``no <Op> kernel for packed key 0x....``（如 ``Conv``、``Add``、``Reduce``、``LayerNorm``、``LpNorm``、``RMSNorm``）
 
    - **原因**：执行表驱动算子时命中了未被包含在对应 ``select/dl_<op>_select.inc`` 中的内核键。
    - **排查**：
 
      - 若通过 ``dl::base::*`` 或手写 C++ ``dl::module::*`` 直接推理（未提供对应 ``.espdl``），需在 ``.req.yml`` 中补充对应的 ``bases.<base>`` 或 ``modules.<Op>`` 声明并通过 ``esp_dl_strip_add(...)`` 引入。
      - 若运行时通过 ``Model(..., input_shapes)`` 覆盖输入形状并改变了对齐或广播模式，需在 ``.req.yml`` 中显式补充额外内核（或设置 ``bases.<base>: all`` 以保留该 Base 的全量内核），因为编译裁剪仅保留 ``.espdl`` 静态形状所需的内核。
-     - Elementwise 编译裁剪默认模型张量均满足 16 字节指针自然对齐（参数由 FlatBuffers ``force_align: 16`` 保证，激活缓冲区由 ``MemoryManager`` 按 16 字节对齐分配）。若业务代码向裁剪后的固件传入未按 16 字节对齐的自定义缓冲区，运行时会回落到 ``_unaligned`` 内核键（``c_align=0``），需在 ``.req.yml`` 中显式补充该内核（或设置 ``bases.<op>: all``）。
+     - Elementwise 与 Reduce 编译裁剪默认模型张量均满足 16 字节指针自然对齐（参数由 FlatBuffers ``force_align: 16`` 保证，激活缓冲区由 ``MemoryManager`` 按 16 字节对齐分配）。若业务代码向裁剪后的固件传入未按 16 字节对齐的自定义缓冲区，运行时会回落到 ``_unaligned`` 内核键（``c_align=0``），需在 ``.req.yml`` 中显式补充该内核（或设置 ``bases.<base>: all``）。
      - 若模型被替换或重新量化导出，需重新运行 ``idf.py build``\ （直接引用 ``.espdl`` 时 CMake 会自动触发重新配置；若引用离线 ``.req.yml``，需重新执行 ``spec/resolve.py`` 并按需执行 ``spec/merge.py`` 更新清单）。
 
 4. **生成的** ``.req.yml`` **中** ``MatMul`` **或普通算子的** ``kernels`` **为** ``[]`` **，这是错误吗？**

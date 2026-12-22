@@ -27,6 +27,14 @@ from spec.rules.elemwise import (  # noqa: E402
     PHYSICAL_OPS as ELEMWISE_PHYSICAL_OPS,
     elemwise_select_tables,
 )
+from spec.rules.layernorm import layernorm_select_rows  # noqa: E402
+from spec.rules.lpnorm import lpnorm_select_rows  # noqa: E402
+from spec.rules.reduce import (  # noqa: E402
+    OP_TO_BASE_NAME as REDUCE_OP_TO_BASE_NAME,
+    OP_TYPES as REDUCE_OP_TYPES,
+    reduce_select_tables,
+)
+from spec.rules.rmsnorm import rmsnorm_select_rows  # noqa: E402
 
 
 def _write_lines(path: Path, lines: list[str]) -> None:
@@ -35,10 +43,14 @@ def _write_lines(path: Path, lines: list[str]) -> None:
 
 
 def validate_select(idf_target: str) -> None:
-    """Validate the conv and elemwise kernel selection rule tables."""
+    """Validate all kernel selection rule tables."""
     target = select_target(idf_target)
     conv_select_rows(target)
     elemwise_select_tables(target)
+    reduce_select_tables(target)
+    layernorm_select_rows(target)
+    lpnorm_select_rows(target)
+    rmsnorm_select_rows(target)
 
 
 def write_module_register(
@@ -100,6 +112,37 @@ def write_all_select_tables(
             2,
             elemwise_tables[op],
         )
+    reduce_tables = reduce_select_tables(idf_target, active_kernels=active_kernels)
+    for op in REDUCE_OP_TYPES:
+        suffix = REDUCE_OP_TO_BASE_NAME[op]
+        _write_select_rows(
+            select_dir / f"dl_{suffix}_select.inc",
+            op,
+            idf_target,
+            2,
+            reduce_tables[op],
+        )
+    _write_select_rows(
+        select_dir / "dl_layernorm_select.inc",
+        "LayerNorm",
+        idf_target,
+        4,
+        layernorm_select_rows(idf_target, active_kernels=active_kernels),
+    )
+    _write_select_rows(
+        select_dir / "dl_lpnorm_select.inc",
+        "LpNorm",
+        idf_target,
+        4,
+        lpnorm_select_rows(idf_target, active_kernels=active_kernels),
+    )
+    _write_select_rows(
+        select_dir / "dl_rmsnorm_select.inc",
+        "RMSNorm",
+        idf_target,
+        4,
+        rmsnorm_select_rows(idf_target, active_kernels=active_kernels),
+    )
 
 
 def main() -> int:

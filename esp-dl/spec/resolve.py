@@ -63,6 +63,42 @@ from spec.rules.elemwise import (  # noqa: E402
     pack_elemwise_rule,
     select_elemwise_node_kernels,
 )
+from spec.rules.layernorm import (  # noqa: E402
+    OP_TYPES as LAYERNORM_OP_TYPES,
+    layernorm_legal_kernels,
+    layernorm_rules,
+    layernorm_select_rows,
+    pack_layernorm_key,
+    pack_layernorm_rule,
+    select_layernorm_node_kernels,
+)
+from spec.rules.lpnorm import (  # noqa: E402
+    OP_TYPES as LPNORM_OP_TYPES,
+    lpnorm_legal_kernels,
+    lpnorm_rules,
+    lpnorm_select_rows,
+    pack_lpnorm_key,
+    pack_lpnorm_rule,
+    select_lpnorm_node_kernels,
+)
+from spec.rules.reduce import (  # noqa: E402
+    OP_TYPES as REDUCE_OP_TYPES,
+    pack_reduce_key,
+    pack_reduce_rule,
+    reduce_legal_kernels,
+    reduce_rules,
+    reduce_select_tables,
+    select_reduce_node_kernels,
+)
+from spec.rules.rmsnorm import (  # noqa: E402
+    OP_TYPES as RMSNORM_OP_TYPES,
+    pack_rmsnorm_key,
+    pack_rmsnorm_rule,
+    rmsnorm_legal_kernels,
+    rmsnorm_rules,
+    rmsnorm_select_rows,
+    select_rmsnorm_node_kernels,
+)
 
 __all__ = [
     "ALL_BASES",
@@ -70,7 +106,11 @@ __all__ = [
     "ALL_TARGETS",
     "CONV_OP_TYPES",
     "ELEMWISE_OP_TYPES",
+    "LAYERNORM_OP_TYPES",
+    "LPNORM_OP_TYPES",
     "MODEL_TARGET_GROUPS",
+    "REDUCE_OP_TYPES",
+    "RMSNORM_OP_TYPES",
     "SPEC_VERSION",
     "TARGET_GROUPS",
     "base_legal_kernels",
@@ -87,21 +127,45 @@ __all__ = [
     "flatten_seq",
     "format_compile_req",
     "group_compile_targets",
+    "layernorm_legal_kernels",
+    "layernorm_rules",
+    "layernorm_select_rows",
+    "lpnorm_legal_kernels",
+    "lpnorm_rules",
+    "lpnorm_select_rows",
     "module_base",
     "module_legal_kernels",
     "pack_conv_key",
     "pack_conv_rule",
     "pack_elemwise_key",
     "pack_elemwise_rule",
+    "pack_layernorm_key",
+    "pack_layernorm_rule",
+    "pack_lpnorm_key",
+    "pack_lpnorm_rule",
+    "pack_reduce_key",
+    "pack_reduce_rule",
+    "pack_rmsnorm_key",
+    "pack_rmsnorm_rule",
     "parse_aes_key",
     "parse_espdl_graphs",
     "parse_espdl_metadata",
     "parse_model_targets",
     "parse_spec_version",
     "parse_target_keys",
+    "reduce_legal_kernels",
+    "reduce_rules",
+    "reduce_select_tables",
     "resolve_to_req",
+    "rmsnorm_legal_kernels",
+    "rmsnorm_rules",
+    "rmsnorm_select_rows",
     "select_conv_node_kernels",
     "select_elemwise_node_kernels",
+    "select_layernorm_node_kernels",
+    "select_lpnorm_node_kernels",
+    "select_reduce_node_kernels",
+    "select_rmsnorm_node_kernels",
     "select_target",
     "spec_version_str",
 ]
@@ -141,6 +205,12 @@ def _extract_single_target_modules(
     elemwise_table_map = {
         op: dict(rows) for op, rows in elemwise_select_tables(sel_target).items()
     }
+    reduce_table_map = {
+        op: dict(rows) for op, rows in reduce_select_tables(sel_target).items()
+    }
+    layernorm_row_map = dict(layernorm_select_rows(sel_target))
+    lpnorm_row_map = dict(lpnorm_select_rows(sel_target))
+    rmsnorm_row_map = dict(rmsnorm_select_rows(sel_target))
     mod_kernels: dict[str, set[str]] = {}
 
     for nodes, inits, val_infos in parsed_graphs:
@@ -161,6 +231,30 @@ def _extract_single_target_modules(
                 kset.update(
                     select_elemwise_node_kernels(
                         nd, inits, val_infos, sel_target, elemwise_table_map
+                    )
+                )
+            elif op in REDUCE_OP_TYPES:
+                kset.update(
+                    select_reduce_node_kernels(
+                        nd, inits, val_infos, sel_target, reduce_table_map
+                    )
+                )
+            elif op in LAYERNORM_OP_TYPES:
+                kset.update(
+                    select_layernorm_node_kernels(
+                        nd, inits, val_infos, sel_target, layernorm_row_map
+                    )
+                )
+            elif op in LPNORM_OP_TYPES:
+                kset.update(
+                    select_lpnorm_node_kernels(
+                        nd, inits, val_infos, sel_target, lpnorm_row_map
+                    )
+                )
+            elif op in RMSNORM_OP_TYPES:
+                kset.update(
+                    select_rmsnorm_node_kernels(
+                        nd, inits, val_infos, sel_target, rmsnorm_row_map
                     )
                 )
 

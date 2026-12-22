@@ -3643,7 +3643,7 @@
     test_func = "REDUCEPROD_TEST"
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
-    restrictions = "Support up to 4D"
+    restrictions = "Support up to 16D"
         # case: reduceall
         [[ops_test.ReduceProd.cfg]]
         input_shape = [1, 5, 10, 10, 5]
@@ -4484,7 +4484,7 @@
     quant_type = ["int8", "int16", "float32"]
     package = "torch_ops_test"
     targets = ["esp32s3", "esp32p4"]
-    restrictions = "Normalizes shape[axis:] for any axis, but only the last axis (axis == -1) is deployable"
+    restrictions = "Normalizes shape[axis:] for any axis, but only the last axis (axis == -1) is deployable; only single output Y is supported (optional Mean/InvStdDev outputs are rejected at load time)."
     # per quant_type: int8, int16, float32
     max_error = [0.01, 1.01, 5e-4]
         [[ops_test.LayerNormalization.cfg]]
@@ -4492,7 +4492,6 @@
         input_shape = [3, 4]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_2d_axis_neg1"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4500,7 +4499,6 @@
         input_shape = [2, 3, 5]
         axis = -1
         epsilon = 1e-1
-        stash_type = 0
         export_name_prefix = "layernorm_3d_axis_neg1_epsilon"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4508,7 +4506,6 @@
         input_shape = [2, 3, 4, 5]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_4d_default_axis"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4516,7 +4513,6 @@
         input_shape = [2, 192]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_2d_axis_neg1_d192"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4524,7 +4520,6 @@
         input_shape = [1, 768]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_2d_axis_neg1_d768_int64_acc"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4532,7 +4527,6 @@
         input_shape = [1, 193]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_3d_axis_neg1_d193_unaligned"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4540,7 +4534,6 @@
         input_shape = [1, 2, 2, 16]
         axis = 3
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_4d_axis_3"
 
         [[ops_test.LayerNormalization.cfg]]
@@ -4548,7 +4541,6 @@
         input_shape = [1, 32]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         bias = false
         export_name_prefix = "layernorm_2d_no_bias"
 
@@ -4561,7 +4553,6 @@
         input_shape = [1, 64]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         input_gain = 0.01
         input_offset = 8.0
         quant_type = ["int8", "int16"]
@@ -4578,7 +4569,6 @@
         input_shape = [1, 64]
         axis = -1
         epsilon = 1e-8
-        stash_type = 0
         input_gain = 1e-4
         quant_type = ["float32"]
         max_error = 1.5e-3
@@ -4598,7 +4588,6 @@
         input_shape = [2, 768]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         input_gain = 0.03
         input_offset = 7.0
         quant_type = ["int16"]
@@ -4609,7 +4598,6 @@
         input_shape = [1, 2, 256]
         axis = -1
         epsilon = 1e-5
-        stash_type = 0
         export_name_prefix = "layernorm_decoder_q2_d256"
 
     # -------------------------------------------------------------------------

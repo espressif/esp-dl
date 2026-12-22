@@ -12,13 +12,17 @@ if str(_ESPDL_DIR) not in sys.path:
     sys.path.insert(0, str(_ESPDL_DIR))
 
 from spec.rules.elemwise import OP_TYPES as _ELEMWISE_OP_TYPES  # noqa: E402
+from spec.rules.reduce import OP_TYPES as _REDUCE_OP_TYPES  # noqa: E402
 
 _ELEMWISE_OPS = frozenset(_ELEMWISE_OP_TYPES)
+_REDUCE_OPS = frozenset(_REDUCE_OP_TYPES)
 
 
 def camel_to_snake(name):
     if name in _ELEMWISE_OPS:
         return "elemwise"
+    if name in _REDUCE_OPS:
+        return "reduce"
     if name == "PRelu":
         return "prelu"
     if name == "MatMul":

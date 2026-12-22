@@ -77,22 +77,41 @@
 
 // Compiler optimization / codegen hints.
 // Note: GCC ignores function-level optimize() if only placed on the definition;
-// always apply DL_NO_FP_CONTRACT / DL_NO_ASSOCIATIVE_MATH to BOTH declaration and definition.
+// always apply DL_NO_FP_CONTRACT to BOTH declaration and definition.
 #if defined(__GNUC__) && !defined(__clang__)
 #define DL_NO_FP_CONTRACT __attribute__((optimize("fp-contract=off")))
-#define DL_NO_ASSOCIATIVE_MATH __attribute__((optimize("no-associative-math")))
 #define DL_NO_UNROLL _Pragma("GCC unroll 1")
 #elif defined(__clang__)
 #define DL_NO_FP_CONTRACT
-#define DL_NO_ASSOCIATIVE_MATH
 #define DL_NO_UNROLL _Pragma("clang loop unroll(disable)")
 #else
 #define DL_NO_FP_CONTRACT
-#define DL_NO_ASSOCIATIVE_MATH
 #define DL_NO_UNROLL
 #endif
 
 namespace dl {
+/**
+ * @brief Zero-cost floating-point evaluation-order barrier under -ffast-math.
+ *
+ * Prevents GCC/Clang from reassociating floating-point ops or hoisting reciprocal
+ * multiplications across the barrier without disabling function inlining.
+ */
+inline float fp_order_barrier(float v)
+{
+#if defined(__riscv_flen) || (defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__))
+    asm volatile("" : "+f"(v));
+#elif defined(__x86_64__) || defined(__i386__)
+    asm volatile("" : "+x"(v));
+#elif defined(__aarch64__)
+    asm volatile("" : "+w"(v));
+#elif defined(__GNUC__)
+    asm volatile("" : "+r"(v));
+#else
+    volatile float tmp = v;
+    v = tmp;
+#endif
+    return v;
+}
 /**
  * @brief Compute 2^exponent as an IEEE-754 float32 without 32-bit shift UB or float division.
  *

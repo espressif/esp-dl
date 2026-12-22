@@ -306,8 +306,7 @@ template void mybase_c_quant<int16_t>(void *);
 ```cpp
 #pragma once
 
-#include "dl_<base>_kernel.hpp"
-#include "dl_define.hpp"
+#include "dl_base.hpp"
 #include "dl_tensor_base.hpp"
 
 namespace dl {
@@ -327,14 +326,11 @@ public:
     int axis() const { return m_axis; }
     quant_type_t quant_type() const { return m_quant_type; }
 
-private:
-    bool fill_args(MyBaseArgs &args, TensorBase *input, TensorBase *output, runtime_mode_t mode) const;
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-    static __attribute__((noinline)) bool try_dispatch_dual_core(mybase_fn_t fn,
-                                                                 const MyBaseArgs &args,
-                                                                 runtime_mode_t mode);
-#endif
+protected:
+    // Defined privately in dl_base_<base>.cpp; keeps MyBaseArgs and internal helpers out of this header.
+    struct Impl;
 
+private:
     int m_axis;
     float m_eps;
     quant_type_t m_quant_type;
@@ -348,17 +344,68 @@ private:
 
 ```cpp
 #include "dl_base_<base>.hpp"
-#include "dl_base.hpp"
+#include "dl_<base>_kernel.hpp"
 
 namespace dl {
 namespace base {
 
+struct MyBase::Impl {
+    static bool check_args(const MyBase &self, TensorBase *input, TensorBase *output)
+    {
+        // Validate input/output pointers, shapes, dtypes, and limits before allocating MyBaseArgs...
+        return true;
+    }
+
+    static void fill_args(const MyBase &self, MyBaseArgs &args, TensorBase *input, TensorBase *output)
+    {
+        // Populate every ABI-locked MyBaseArgs field explicitly (no args = {} memset)...
+    }
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+private:
+    static constexpr size_t kAutoDualCoreMinElements = 768;
+
+    static __attribute__((noinline)) void split_and_dispatch_dual_core(mybase_fn_t fn, MyBaseArgs &t0)
+    {
+        const int32_t half = t0.outer_num / 2;
+        const size_t elem_bytes =
+            (t0.quant_type == QUANT_TYPE_SYMM_8BIT) ? 1 : ((t0.quant_type == QUANT_TYPE_SYMM_16BIT) ? 2 : 4);
+        const size_t byte_off = static_cast<size_t>(half) * static_cast<size_t>(t0.inner_dim) * elem_bytes;
+
+        MyBaseArgs t1 = t0;
+        t1.outer_num -= half;
+        t1.input_element = static_cast<const uint8_t *>(t0.input_element) + byte_off;
+        t1.output_element = static_cast<uint8_t *>(t0.output_element) + byte_off;
+        t0.outer_num = half;
+        forward_dual_core(fn, &t0, &t1);
+    }
+
+public:
+    static bool try_dispatch_dual_core(mybase_fn_t fn, MyBaseArgs &args, runtime_mode_t mode)
+    {
+        if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
+            return false;
+        }
+        if (args.outer_num < 2) {
+            return false;
+        }
+        if (mode == RUNTIME_MODE_AUTO &&
+            static_cast<size_t>(args.outer_num) * static_cast<size_t>(args.inner_dim) < kAutoDualCoreMinElements) {
+            return false;
+        }
+        split_and_dispatch_dual_core(fn, args);
+        return true;
+    }
+#endif
+};
+
 void MyBase::operator()(TensorBase *input, TensorBase *output, runtime_mode_t mode) const
 {
-    MyBaseArgs args;
-    if (!fill_args(args, input, output, mode)) {
+    if (!Impl::check_args(*this, input, output)) {
         return;
     }
+    MyBaseArgs args;
+    Impl::fill_args(*this, args, input, output);
     mybase_fn_t fn = mybase_select_kernel(args);
     if (!fn) {
         return;
@@ -367,44 +414,11 @@ void MyBase::operator()(TensorBase *input, TensorBase *output, runtime_mode_t mo
     (void)mode;
     fn(&args);
 #else
-    if (!try_dispatch_dual_core(fn, args, mode)) {
+    if (!Impl::try_dispatch_dual_core(fn, args, mode)) {
         fn(&args);
     }
 #endif
 }
-
-#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
-static constexpr size_t kAutoDualCoreMinElements = 768;
-
-bool MyBase::try_dispatch_dual_core(mybase_fn_t fn, const MyBaseArgs &src, runtime_mode_t mode)
-{
-    if (mode != RUNTIME_MODE_MULTI_CORE && mode != RUNTIME_MODE_AUTO) {
-        return false;
-    }
-    if (src.outer_num < 2) {
-        return false;
-    }
-    if (mode == RUNTIME_MODE_AUTO &&
-        static_cast<size_t>(src.outer_num) * static_cast<size_t>(src.inner_dim) < kAutoDualCoreMinElements) {
-        return false;
-    }
-
-    const int32_t half = src.outer_num / 2;
-    const size_t elem_bytes =
-        (src.quant_type == QUANT_TYPE_SYMM_8BIT) ? 1 : ((src.quant_type == QUANT_TYPE_SYMM_16BIT) ? 2 : 4);
-    const size_t byte_off = static_cast<size_t>(half) * static_cast<size_t>(src.inner_dim) * elem_bytes;
-
-    MyBaseArgs tasks[2];
-    tasks[0] = src;
-    tasks[1] = src;
-    tasks[0].outer_num = half;
-    tasks[1].outer_num -= half;
-    tasks[1].input_element = static_cast<const uint8_t *>(src.input_element) + byte_off;
-    tasks[1].output_element = static_cast<uint8_t *>(src.output_element) + byte_off;
-    forward_dual_core(fn, &tasks[0], &tasks[1]);
-    return true;
-}
-#endif
 
 } // namespace base
 } // namespace dl

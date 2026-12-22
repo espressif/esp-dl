@@ -15,17 +15,38 @@ from .rules.elemwise import (
     OP_TYPES as ELEMWISE_OP_TYPES,
     elemwise_legal_kernels,
 )
+from .rules.layernorm import OP_TYPES as LAYERNORM_OP_TYPES
+from .rules.layernorm import layernorm_legal_kernels
+from .rules.lpnorm import OP_TYPES as LPNORM_OP_TYPES
+from .rules.lpnorm import lpnorm_legal_kernels
+from .rules.reduce import (
+    BASE_NAME_TO_OP as REDUCE_BASE_NAME_TO_OP,
+    BASE_NAMES as REDUCE_BASE_NAMES,
+    OP_TO_BASE_NAME as REDUCE_OP_TO_BASE_NAME,
+    OP_TYPES as REDUCE_OP_TYPES,
+    reduce_legal_kernels,
+)
+from .rules.rmsnorm import OP_TYPES as RMSNORM_OP_TYPES
+from .rules.rmsnorm import rmsnorm_legal_kernels
 
 # Generated dl_<name>_select.inc families (1-to-1 with tools/host_test/strip_cases/<name>.py).
 ALL_SELECT_TABLES: tuple[str, ...] = (
     "conv",
     "elemwise",
+    "reduce",
+    "layernorm",
+    "lpnorm",
+    "rmsnorm",
 )
 
 # Table-driven Base operators aligned 1-to-1 with dl::base::<Op> classes.
 ALL_BASES: tuple[str, ...] = (
     "conv",
     *ELEMWISE_BASE_NAMES,
+    *REDUCE_BASE_NAMES,
+    "layernorm",
+    "lpnorm",
+    "rmsnorm",
 )
 
 # All 80 legal dl::module::<ModuleName> operators.
@@ -53,19 +74,10 @@ ALL_MODULES: tuple[str, ...] = (
     "MaxPool",
     "Pad",
     "Transpose",
-    "ReduceL1",
-    "ReduceL2",
-    "ReduceMin",
-    "ReduceMax",
-    "ReduceSum",
-    "ReduceProd",
-    "ReduceMean",
-    "ReduceSumSquare",
-    "ReduceLogSum",
-    "ReduceLogSumExp",
-    "RMSNormalization",
-    "LayerNormalization",
-    "LpNormalization",
+    *REDUCE_OP_TYPES,
+    *RMSNORM_OP_TYPES,
+    *LAYERNORM_OP_TYPES,
+    *LPNORM_OP_TYPES,
     "GRU",
     "LSTM",
     "QuantizeLinear",
@@ -107,6 +119,14 @@ def module_base(mod: str) -> str | None:
         return "conv"
     if mod in ELEMWISE_OP_TYPES:
         return ELEMWISE_OP_TO_BASE_NAME[mod]
+    if mod in REDUCE_OP_TYPES:
+        return REDUCE_OP_TO_BASE_NAME[mod]
+    if mod in LAYERNORM_OP_TYPES:
+        return "layernorm"
+    if mod in LPNORM_OP_TYPES:
+        return "lpnorm"
+    if mod in RMSNORM_OP_TYPES:
+        return "rmsnorm"
     return None
 
 
@@ -118,6 +138,14 @@ def module_legal_kernels(mod: str, idf_target: str) -> set[str]:
         return conv_legal_kernels(idf_target, op=mod)
     if mod in ELEMWISE_OP_TYPES:
         return elemwise_legal_kernels(idf_target, op=mod)
+    if mod in REDUCE_OP_TYPES:
+        return reduce_legal_kernels(idf_target, op=mod)
+    if mod in LAYERNORM_OP_TYPES:
+        return layernorm_legal_kernels(idf_target, op=mod)
+    if mod in LPNORM_OP_TYPES:
+        return lpnorm_legal_kernels(idf_target, op=mod)
+    if mod in RMSNORM_OP_TYPES:
+        return rmsnorm_legal_kernels(idf_target, op=mod)
     return set()
 
 
@@ -128,6 +156,14 @@ def base_legal_kernels(base_name: str, idf_target: str) -> set[str]:
         return conv_legal_kernels(idf_target)
     if b in ELEMWISE_BASE_NAME_TO_OP:
         return elemwise_legal_kernels(idf_target, op=ELEMWISE_BASE_NAME_TO_OP[b])
+    if b in REDUCE_BASE_NAME_TO_OP:
+        return reduce_legal_kernels(idf_target, op=REDUCE_BASE_NAME_TO_OP[b])
+    if b == "layernorm":
+        return layernorm_legal_kernels(idf_target)
+    if b == "lpnorm":
+        return lpnorm_legal_kernels(idf_target)
+    if b == "rmsnorm":
+        return rmsnorm_legal_kernels(idf_target)
     raise ValueError(
         f"Unknown base {base_name!r}; expected one of {', '.join(ALL_BASES)}"
     )

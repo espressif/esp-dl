@@ -209,7 +209,9 @@ bool TensorBase::assign(TensorBase *tensor)
 
     if (this_per_channel || tensor_per_channel) {
         if (this->exponent == tensor->exponent && this->dtype == tensor->dtype) {
-            tool::copy_memory(this->data, tensor->data, this->get_bytes());
+            if (this->data != tensor->data) {
+                tool::copy_memory(this->data, tensor->data, this->get_bytes());
+            }
             return true;
         }
         ESP_LOGE("TensorBase::assign",
