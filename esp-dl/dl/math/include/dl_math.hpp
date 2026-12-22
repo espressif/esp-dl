@@ -202,6 +202,71 @@ inline float sigmoid(float x)
     return 1.0 / (1.0 + expf(-x));
 }
 
+// Shared deep-negative-saturation fallback for all targets. Kept out of the
+// inline hot path to preserve the ESP32-S3 polynomial loop's hoisted constants
+// and avoid register spills around the call.
+// Use double-precision exp instead of expf: expf(-x) overflows to +inf when
+// x < approximately -88.72, incorrectly collapsing representable float
+// subnormal sigmoid outputs to 0.0f for x in approximately (-103.97, -88.72].
+__attribute__((noinline, cold)) inline float fast_sigmoidf_negative_slow(float x)
+{
+    return static_cast<float>(1.0 / (1.0 + std::exp(-static_cast<double>(x))));
+}
+
+inline float fast_sigmoidf(float x)
+{
+#if defined(__XTENSA__) && CONFIG_IDF_TARGET_ESP32S3
+    if (x >= 18.0f) {
+        return 1.0f;
+    }
+    if (x <= -88.0f) {
+        return fast_sigmoidf_negative_slow(x);
+    }
+    uint32_t x_bits;
+    __asm__("rfr %0, %1" : "=a"(x_bits) : "f"(x));
+    if (__builtin_expect((x_bits & 0x7fffffffu) > 0x7f800000u, 0)) {
+        return x;
+    }
+    const float z = -x;
+    int32_t n;
+    __asm__("round.s %0, %1, 0" : "=a"(n) : "f"(z * 1.4426950408889634f));
+    const float nf = static_cast<float>(n);
+    const float r = (z - nf * 0.693145751953125f) - nf * 1.428606765330187e-6f;
+    float p = 1.3888889e-3f;
+    p = p * r + 8.3333338e-3f;
+    p = p * r + 4.1666668e-2f;
+    p = p * r + 1.6666667e-1f;
+    p = p * r + 5.0e-1f;
+    p = p * r + 1.0f;
+    p = p * r + 1.0f;
+    const uint32_t pow2_bits = static_cast<uint32_t>(n + 127) << 23;
+    float pow2;
+    __asm__("wfr %0, %1" : "=f"(pow2) : "a"(pow2_bits));
+    const float t = p * pow2;
+    // For t <= 2^-13, t^2 <= 2^-26, a quarter ulp of [0.5, 1). Since
+    // 1/(1+t) = 1 - t + t^2 + O(t^3), 1.0f - t stays within 1 ulp of 1/(1+t)
+    // (measured max 1 ulp on ESP32-S3 sweeps; not claimed correctly rounded).
+    if (t <= 0x1p-13f) {
+        return 1.0f - t;
+    }
+    const float denom = 1.0f + t;
+    float y;
+    __asm__("recip0.s %0, %1" : "=f"(y) : "f"(denom));
+    y = y * (2.0f - denom * y);
+    y = y * (2.0f - denom * y);
+    return y;
+#else
+    // Non-S3 targets keep the standard libm-based path, with a shared fallback
+    // for deep negative inputs to preserve representable subnormal outputs.
+    // Without the fallback, expf(-x) overflows for x < approximately -88.72,
+    // causing sigmoid results that should be subnormal to collapse to 0.0f.
+    if (x <= -88.0f) {
+        return fast_sigmoidf_negative_slow(x);
+    }
+    return sigmoid(x);
+#endif
+}
+
 inline float tanh(float x)
 {
     // Avoid 2 * sigmoid(2 * x) - 1: float32 rounding and cancellation near ±1
@@ -360,6 +425,9 @@ public:
             free(m_table);
     }
 
+    const float *table() const { return m_table; }
+    int quant_max() const { return m_quant_max; }
+
     float get(int index) const
     {
         if (index >= 0) {
@@ -412,6 +480,9 @@ public:
         if (m_table)
             free(m_table);
     }
+
+    const float *table() const { return m_table; }
+    int quant_max() const { return m_quant_max; }
 
     float get(int index) const
     {

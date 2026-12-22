@@ -49,12 +49,12 @@ public:
         } else if (quant_type == QUANT_TYPE_FLOAT32) {
             TensorBase *input = context->get_tensor(m_inputs_index[0]);
             TensorBase *output = context->get_tensor(m_outputs_index[0]);
-            float *input_ptr = (float *)input->get_element_ptr();
+            const float *input_ptr = (const float *)input->get_element_ptr();
             float *output_ptr = (float *)output->get_element_ptr();
 
             for (size_t i = 0; i < input->size; i++) {
-                float temp = input_ptr[i];
-                output_ptr[i] = dl::math::sigmoid(temp) * temp;
+                const float temp = input_ptr[i];
+                output_ptr[i] = dl::math::fast_sigmoidf(temp) * temp;
             }
         }
     }
@@ -64,14 +64,14 @@ public:
     {
         TensorBase *input = context->get_tensor(m_inputs_index[0]);
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
-        T *input_ptr = (T *)input->get_element_ptr();
+        const T *input_ptr = (const T *)input->get_element_ptr();
         T *output_ptr = (T *)output->get_element_ptr();
 
         float input_scale = DL_SCALE(input->exponent);
         float output_scale = DL_RESCALE(output->exponent);
         for (size_t i = 0; i < input->size; i++) {
             float temp = input_ptr[i] * input_scale;
-            temp = dl::math::sigmoid(temp) * temp;
+            temp = dl::math::fast_sigmoidf(temp) * temp;
             tool::truncate(output_ptr[i], tool::round(temp * output_scale));
         }
     }

@@ -27,7 +27,6 @@ public:
     TensorBase *m_h_prev;       ///< Previous hidden state tensor
     int16_t *m_wx_all;          ///< Precomputed W * x for all steps in the current call, [seq][3 * hidden]
     int m_wx_all_steps;         ///< Number of sequence steps allocated in m_wx_all
-    float *m_gates;
     float m_sigmoid_lut_min;
     float m_sigmoid_lut_max;
     float m_tanh_lut_min;
@@ -111,13 +110,10 @@ public:
         m_h_prev = nullptr;
         m_wx_all = nullptr;
         m_wx_all_steps = 0;
-        m_gates = nullptr;
 
         if ((quant_type == QUANT_TYPE_SYMM_8BIT || quant_type == QUANT_TYPE_SYMM_16BIT) && hidden_size > 0) {
-            uint32_t caps = MALLOC_CAP_DEFAULT;
             m_sigmoid_lut = shared_lut<math::SigmoidLUT>(m_gate_exponent, m_sigmoid_lut_min, m_sigmoid_lut_max);
             m_tanh_lut = shared_lut<math::TanhLUT>(m_gate_exponent, m_tanh_lut_min, m_tanh_lut_max);
-            m_gates = (float *)tool::malloc_aligned(3 * hidden_size * sizeof(float), caps);
         } else if (quant_type == QUANT_TYPE_SYMM_8BIT || quant_type == QUANT_TYPE_SYMM_16BIT) {
             ESP_LOGE("GRU", "hidden_size must be positive, got %d", hidden_size);
         }
@@ -136,9 +132,6 @@ public:
         if (m_h_prev != nullptr) {
             delete m_h_prev;
             m_h_prev = nullptr;
-        }
-        if (m_gates) {
-            free(m_gates);
         }
         if (m_wx_all) {
             free(m_wx_all);
@@ -221,7 +214,7 @@ public:
             ESP_LOGE("GRU", "Only batch_size=1 is supported, got %d", x_shape[1]);
             return;
         }
-        if (!m_gates || !m_sigmoid_lut || !m_tanh_lut) {
+        if (!m_sigmoid_lut || !m_tanh_lut) {
             ESP_LOGE("GRU", "Quantized GRU activation buffers are not initialized");
             return;
         }
@@ -314,12 +307,26 @@ public:
         }
         m_reset_state = false;
 
-        float *z_gate = m_gates;
-        float *r_gate = m_gates + m_hidden_size;
-        float *n_gate = m_gates + 2 * m_hidden_size;
+        const float *__restrict sig_tbl = m_sigmoid_lut->table();
+        const int sig_max = m_sigmoid_lut->quant_max();
+        const float *__restrict tanh_tbl = m_tanh_lut->table();
+        const int tanh_max = m_tanh_lut->quant_max();
+        const int H = m_hidden_size;
+        const int H2 = 2 * H;
         float rescale = DL_RESCALE(output_y->get_exponent());
         int w_shift = m_gate_exponent - (input_x->exponent + input_w->exponent);
         int r_shift = m_gate_exponent - (m_h_prev->exponent + input_r->exponent);
+
+        auto lut_sig = [sig_tbl, sig_max](int idx) -> float {
+            const int mag = idx >= 0 ? idx : -idx;
+            const float v = sig_tbl[mag < sig_max ? mag : sig_max];
+            return idx >= 0 ? v : (1.0f - v);
+        };
+        auto lut_tanh = [tanh_tbl, tanh_max](int idx) -> float {
+            const int mag = idx >= 0 ? idx : -idx;
+            const float v = tanh_tbl[mag < tanh_max ? mag : tanh_max];
+            return idx >= 0 ? v : -v;
+        };
 
         for (int di = 0; di < m_direction_num; di++) {
             if (di == 1) {
@@ -373,34 +380,40 @@ public:
                         r_items, h_prev_items, hidden_cache_items, 3 * m_hidden_size, m_hidden_size, r_shift);
                 }
 
-                // add bias
+                // Fused bias add + gate activations + hidden state update
                 if (input_b) {
-                    // The dot products above SATURATE at int16, so a plain int16 += wraps once
-                    // the cache is at a rail, flipping a saturated gate to the opposite side.
-                    // PPQ adds the bias in float and never wraps: saturate here to match it.
-                    for (int i = 0; i < 3 * m_hidden_size; i++) {
-                        tool::truncate(input_cache_items[i], (int)input_cache_items[i] + (int)wb_items[i]);
-                        tool::truncate(hidden_cache_items[i], (int)hidden_cache_items[i] + (int)rb_items[i]);
+                    const int16_t *__restrict ic = input_cache_items;
+                    const int16_t *__restrict hc = hidden_cache_items;
+                    const int16_t *__restrict wb = wb_items;
+                    const int16_t *__restrict rb = rb_items;
+                    for (int i = 0; i < H; i++) {
+                        const int iz = DL_CLIP((int)ic[i] + (int)wb[i], INT16_MIN, INT16_MAX);
+                        const int hz = DL_CLIP((int)hc[i] + (int)rb[i], INT16_MIN, INT16_MAX);
+                        const float z = lut_sig(iz + hz);
+
+                        const int ir = DL_CLIP((int)ic[i + H] + (int)wb[i + H], INT16_MIN, INT16_MAX);
+                        const int hr = DL_CLIP((int)hc[i + H] + (int)rb[i + H], INT16_MIN, INT16_MAX);
+                        const float r = lut_sig(ir + hr);
+
+                        const int in_v = DL_CLIP((int)ic[i + H2] + (int)wb[i + H2], INT16_MIN, INT16_MAX);
+                        const int hn_v = DL_CLIP((int)hc[i + H2] + (int)rb[i + H2], INT16_MIN, INT16_MAX);
+                        const float n = lut_tanh(tool::round((float)in_v + r * (float)hn_v));
+
+                        const float temp = (1.0f - z) * n * rescale + z * (float)h_prev_items[i];
+                        tool::truncate(h_prev_items[i], tool::round(temp));
+                        y_items[i] = h_prev_items[i];
                     }
-                }
-
-                // Compute gates
-                for (int i = 0; i < m_hidden_size * 2; i++) {
-                    int index = input_cache_items[i] + hidden_cache_items[i];
-                    m_gates[i] = m_sigmoid_lut->get(index);
-                }
-
-                int offset = 2 * m_hidden_size;
-                for (int i = 0; i < m_hidden_size; i++) {
-                    int index = tool::round(input_cache_items[i + offset] + r_gate[i] * hidden_cache_items[i + offset]);
-                    n_gate[i] = m_tanh_lut->get(index);
-                }
-
-                for (int i = 0; i < m_hidden_size; i++) {
-                    float temp = (1 - z_gate[i]) * n_gate[i] * rescale;
-                    temp += z_gate[i] * h_prev_items[i];
-                    tool::truncate(h_prev_items[i], tool::round(temp));
-                    y_items[i] = h_prev_items[i];
+                } else {
+                    const int16_t *__restrict ic = input_cache_items;
+                    const int16_t *__restrict hc = hidden_cache_items;
+                    for (int i = 0; i < H; i++) {
+                        const float z = lut_sig((int)ic[i] + (int)hc[i]);
+                        const float r = lut_sig((int)ic[i + H] + (int)hc[i + H]);
+                        const float n = lut_tanh(tool::round((float)ic[i + H2] + r * (float)hc[i + H2]));
+                        const float temp = (1.0f - z) * n * rescale + z * (float)h_prev_items[i];
+                        tool::truncate(h_prev_items[i], tool::round(temp));
+                        y_items[i] = h_prev_items[i];
+                    }
                 }
 
                 // Get input and output pointer for next time step

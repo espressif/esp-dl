@@ -1,3 +1,5 @@
+#include "sdkconfig.h"
+
 #include "dl_base_dotprod.hpp"
 #include "esp_dsp.h"
 #include "esp_heap_caps.h"
@@ -114,7 +116,7 @@ TEST_CASE("Test dl base dotprod f32: precision and speed", "[pie]")
     }
 }
 
-#if CONFIG_PIE_V2_BOOST
+#if CONFIG_PIE_V2_BOOST || CONFIG_PIE_V1_BOOST
 static uint32_t mat_vecs_lcg(uint32_t &state)
 {
     state = state * 1664525u + 1013904223u;
@@ -150,8 +152,9 @@ static int16_t dotprod_s8_scalar_ref(const int8_t *a, const int8_t *b, int cols,
         sum += (int32_t)a[i] * (int32_t)b[i];
     }
 
-    // Apply round-to-nearest, ties-to-even to match the expected kernel behavior.
     if (shift > 0) {
+#if CONFIG_PIE_V2_BOOST
+        // Apply round-to-nearest, ties-to-even to match PIE v2.
         const bool negative = sum < 0;
         uint64_t magnitude = negative ? (uint64_t)(-sum) : (uint64_t)sum;
         uint64_t rounded = magnitude >> shift;
@@ -162,6 +165,11 @@ static int16_t dotprod_s8_scalar_ref(const int8_t *a, const int8_t *b, int cols,
             ++rounded;
         }
         sum = negative ? -(int64_t)rounded : (int64_t)rounded;
+#else
+        // Match TIE728 ee.ld.accx(1 << (shift - 1)) + ee.srs.accx(shift, 0): floor((sum + 2^(shift-1)) / 2^shift).
+        const int64_t half = (int64_t)1 << (shift - 1);
+        sum = sum >= 0 ? ((sum + half) >> shift) : -((-sum + half - 1) >> shift);
+#endif
     }
 
     if (sum > INT16_MAX) {
@@ -211,8 +219,8 @@ TEST_CASE("Test dl base mat_vecs s8 PIE: half-even rounding", "[pie][dotprod]")
 
 TEST_CASE("Test dl base mat_vecs s8 PIE: precision and sizes", "[pie][dotprod]")
 {
-#if !CONFIG_PIE_V2_BOOST
-    TEST_IGNORE_MESSAGE("Requires PIE v2 boost support");
+#if !(CONFIG_PIE_V2_BOOST || CONFIG_PIE_V1_BOOST)
+    TEST_IGNORE_MESSAGE("Requires PIE boost support");
 #else
     const int cols_cases[] = {16, 32, 48, 64, 80, 512};
     const int rows_cases[] = {1, 3};
@@ -281,6 +289,77 @@ TEST_CASE("Test dl base mat_vecs s8 PIE: precision and sizes", "[pie][dotprod]")
     }
 #endif
 }
+
+#if CONFIG_PIE_V1_BOOST
+TEST_CASE("Test dl base mat_vecs s8 PIE v1: S3 boundary sizes", "[pie][dotprod]")
+{
+    const int cols_cases[] = {16, 32, 48, 64, 80, 96, 112};
+    const int rows_cases[] = {1, 7, 240};
+    const int vectors_cases[] = {1, 2, 3, 5};
+    const int shifts[] = {0, 1, 7, 15, 16, 31};
+
+    for (int cols : cols_cases) {
+        for (int rows : rows_cases) {
+            for (int vectors_num : vectors_cases) {
+                const size_t matrix_count = (size_t)rows * cols;
+                const size_t vectors_count = (size_t)vectors_num * cols;
+                const size_t output_count = (size_t)rows * vectors_num;
+                int8_t *matrix =
+                    (int8_t *)heap_caps_aligned_alloc(16, matrix_count * sizeof(int8_t), MALLOC_CAP_DEFAULT);
+                int8_t *vectors =
+                    (int8_t *)heap_caps_aligned_alloc(16, vectors_count * sizeof(int8_t), MALLOC_CAP_DEFAULT);
+                int16_t *out_pie =
+                    (int16_t *)heap_caps_aligned_alloc(16, output_count * sizeof(int16_t), MALLOC_CAP_DEFAULT);
+                int16_t *out_dotprod =
+                    (int16_t *)heap_caps_aligned_alloc(16, output_count * sizeof(int16_t), MALLOC_CAP_DEFAULT);
+                int16_t *out_ref =
+                    (int16_t *)heap_caps_aligned_alloc(16, output_count * sizeof(int16_t), MALLOC_CAP_DEFAULT);
+                TEST_ASSERT_NOT_NULL(matrix);
+                TEST_ASSERT_NOT_NULL(vectors);
+                TEST_ASSERT_NOT_NULL(out_pie);
+                TEST_ASSERT_NOT_NULL(out_dotprod);
+                TEST_ASSERT_NOT_NULL(out_ref);
+
+                for (int pattern = 0; pattern < 3; ++pattern) {
+                    fill_mat_vecs_inputs(matrix, matrix_count, vectors, vectors_count, pattern);
+                    for (int shift : shifts) {
+                        dl::base::mat_vecs_dotprod(matrix, vectors, out_pie, rows, cols, vectors_num, shift);
+                        for (int v = 0; v < vectors_num; ++v) {
+                            for (int row = 0; row < rows; ++row) {
+                                dl::base::dotprod(
+                                    matrix + row * cols, vectors + v * cols, out_dotprod + v * rows + row, cols, shift);
+                                out_ref[v * rows + row] =
+                                    dotprod_s8_scalar_ref(matrix + row * cols, vectors + v * cols, cols, shift);
+                            }
+                        }
+
+                        for (size_t i = 0; i < output_count; ++i) {
+                            char message[128];
+                            snprintf(message,
+                                     sizeof(message),
+                                     "cols=%d rows=%d vectors=%d shift=%d pattern=%d index=%u",
+                                     cols,
+                                     rows,
+                                     vectors_num,
+                                     shift,
+                                     pattern,
+                                     (unsigned)i);
+                            TEST_ASSERT_EQUAL_INT16_MESSAGE(out_ref[i], out_pie[i], message);
+                            TEST_ASSERT_EQUAL_INT16_MESSAGE(out_ref[i], out_dotprod[i], message);
+                        }
+                    }
+                }
+
+                heap_caps_free(matrix);
+                heap_caps_free(vectors);
+                heap_caps_free(out_pie);
+                heap_caps_free(out_dotprod);
+                heap_caps_free(out_ref);
+            }
+        }
+    }
+}
+#endif
 
 TEST_CASE("Test dl base mat_vecs s8 PIE: PSRAM speed", "[pie][dotprod]")
 {

@@ -159,16 +159,19 @@ esp_err_t dl_bitrev4r_fc32_ansi(float *data, int N, uint16_t *bitrev_table, int 
 {
     esp_err_t result = ESP_OK;
     if (bitrev_table) {
-        float r_temp, i_temp;
-        for (int n = 0; n < bitrev_size; n++) {
-            uint16_t i = bitrev_table[n * 2];
-            uint16_t j = bitrev_table[n * 2 + 1];
-            r_temp = data[j];
-            i_temp = data[j + 1];
-            data[j] = data[i];
-            data[i] = r_temp;
-            data[j + 1] = data[i + 1];
-            data[i + 1] = i_temp;
+        float *__restrict d = data;
+        const uint16_t *__restrict tab = bitrev_table;
+        for (int n = 0; n < bitrev_size; n++, tab += 2) {
+            const uint32_t i = tab[0];
+            const uint32_t j = tab[1];
+            const float ri = d[i];
+            const float ii = d[i + 1];
+            const float rj = d[j];
+            const float ij = d[j + 1];
+            d[j] = ri;
+            d[j + 1] = ii;
+            d[i] = rj;
+            d[i + 1] = ij;
         }
     } else {
         int log2N = dl_power_of_two(N);

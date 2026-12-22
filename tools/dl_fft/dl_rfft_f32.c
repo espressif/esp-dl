@@ -94,9 +94,8 @@ esp_err_t dl_irfft_f32_run(dl_fft_f32_t *handle, float *data)
     int fft_point = handle->fft_point;
     float *fft_table = handle->fft_table;
     float *rfft_table = handle->rfft_table;
-    float scale = 2.0 / fft_point;
-
-    dl_rfft_pre_proc_fc32_ansi(data, fft_point >> 1, rfft_table);
+    // Fold 1/N (i.e. 0.5 * (2/N)) into pre-proc: exact power-of-2 scaling avoids a separate post-IFFT pass.
+    dl_rfft_pre_proc_scaled_fc32_ansi(data, fft_point >> 1, rfft_table, 1.0f / (float)fft_point);
 
     if (handle->log2n % 2 == 1) {
         dl_ifft4r_fc32(data, fft_point >> 1, fft_table, fft_point);
@@ -104,11 +103,6 @@ esp_err_t dl_irfft_f32_run(dl_fft_f32_t *handle, float *data)
     } else {
         dl_ifft2r_fc32(data, fft_point >> 1, fft_table);
         dl_bitrev2r_fc32_ansi(data, fft_point >> 1, handle->bitrev_table, handle->bitrev_size);
-    }
-
-    // Scale by 1/N
-    for (int i = 0; i < fft_point; i++) {
-        data[i] *= scale;
     }
 
     return ESP_OK;
