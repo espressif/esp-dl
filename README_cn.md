@@ -20,6 +20,8 @@ ESP-DL 提供了加载、调试和运行 AI 模型的 API。该框架易于使�
 
 - **8bit LUT Activation：** 除了Relu, PRelu(n>1)之外的所有激活函数，ESP-DL 默认使用 8bit LUT(Look Up Table)方式实现,以加速推理。
 
+- **自动算子 Kernel 裁剪：** 可在 CMake 配置阶段根据加载的 `.espdl` 模型或手动添加的配置完成 kernel 裁剪，减小生成的 Flash bin 体积。详见 [how_to_strip_operators.rst](./docs/zh_CN/tutorials/how_to_strip_operators.rst)。
+
 
 ## 更新 
 - [2026/12/2] 支持 Attention 算子和 [LTDETRv2](https://docs.lightly.ai/train/stable/object_detection.html)（提供 [模型](./models/ltdetrv2/) 及 [示例](./examples/ltdetrv2/)）。
