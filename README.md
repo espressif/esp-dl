@@ -14,6 +14,7 @@ ESP-DL offers APIs to load, debug, and run AI models. The framework is easy to u
 - **Static Memory Planner**: The memory planner automatically allocates different layers to the optimal memory location based on the user-specified internal RAM size, ensuring efficient overall running speed while minimizing memory usage.
 - **Dual Core Scheduling**: Automatic dual-core scheduling allows computationally intensive operators to fully utilize the dual-core computing power. Currently, Conv2D and DepthwiseConv2D support dual-core scheduling.
 - **8bit LUT Activation**: All activation functions except for ReLU and PReLU are implemented using an 8-bit LUT (Look Up Table) method in ESP-DL to accelerate inference. You can use any activation function, and their computational complexity remains the same.
+- **Automatic Operator Kernel Stripping**: During CMake configuration, unused operator kernels can be stripped automatically from the loaded `.espdl` models, or according to a manually provided configuration, reducing the generated Flash bin size. See [how_to_strip_operators.rst](./docs/en/tutorials/how_to_strip_operators.rst).
 
 ## News
 - [2026/12/2] Added support for the Attention operator and [LTDETRv2](https://docs.lightly.ai/train/stable/object_detection.html) ([model](./models/ltdetrv2/) and [example](./examples/ltdetrv2/)).
