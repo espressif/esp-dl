@@ -109,7 +109,7 @@ private:
     {
         quant_type_t quant_type = QUANT_TYPE_NONE;
         fbs_model->get_operation_attribute(node_name, "quant_type", quant_type);
-        if (!base::ElemwiseContract::expected_dtypes(kind, quant_type, nullptr, nullptr)) {
+        if (!base::ElemwiseBase::expected_dtypes(kind, quant_type, nullptr, nullptr)) {
             ESP_LOGE(op_name, "Unsupported quant_type %s", quant_type_to_string(quant_type));
             return false;
         }
@@ -157,7 +157,7 @@ private:
     {
         dtype_t exp_in_dtype = DATA_TYPE_UNDEFINED;
         dtype_t exp_out_dtype = DATA_TYPE_UNDEFINED;
-        if (!base::ElemwiseContract::expected_dtypes(kind, qt, &exp_in_dtype, &exp_out_dtype)) {
+        if (!base::ElemwiseBase::expected_dtypes(kind, qt, &exp_in_dtype, &exp_out_dtype)) {
             return false;
         }
         for (size_t i = 0; i < inputs.size(); ++i) {
@@ -279,7 +279,7 @@ void Elementwise<BaseOp>::forward(ModelContext *context, runtime_mode_t mode)
         }
         if (n == 1) {
             TensorBase *input0 = context->get_tensor(m_inputs_index[0]);
-            if (!base::ElemwiseContract::check_same_quant_exponent(BaseOp::op_name(), &input0, 1, output)) {
+            if (!base::ElemwiseBase::check_same_quant_exponent(BaseOp::op_name(), &input0, 1, output)) {
                 return;
             }
             if (output->get_element_ptr() != input0->get_element_ptr()) {
@@ -298,7 +298,7 @@ void Elementwise<BaseOp>::forward(ModelContext *context, runtime_mode_t mode)
         for (size_t i = 0; i < n; ++i) {
             inputs[i] = context->get_tensor(m_inputs_index[i]);
         }
-        if (!base::ElemwiseContract::check_same_quant_exponent(BaseOp::op_name(), inputs.data(), n, output)) {
+        if (!base::ElemwiseBase::check_same_quant_exponent(BaseOp::op_name(), inputs.data(), n, output)) {
             return;
         }
         const size_t anchor = ElemwiseHelper::select_variadic_anchor(inputs, output);

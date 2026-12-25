@@ -38,18 +38,18 @@ inline void *conv_ptr_add(void *p, int n_elems, int elem_bytes)
  * evolve freely. On PIE targets, feature, filter, and bias pointers are assumed 16-byte aligned.
  */
 struct ConvArgs {
-    const void *filter_element = nullptr; /*!<  0: offset  0 (4B) */
-    int32_t filter_height;                /*!<  1: offset  4 (4B) */
-    int32_t filter_width;                 /*!<  2: offset  8 (4B) */
-    int32_t filter_y_offset;              /*!<  3: offset 12 (4B) */
-    int32_t filter_n_offset;              /*!<  4: offset 16 (4B) */
-    int32_t mac_shift;                    /*!<  5: offset 20 (4B): output.exp - filter.exp - input.exp */
-    const void *bias_element = nullptr;   /*!<  6: offset 24 (4B) */
-    void *mac_shift_ptr = nullptr;        /*!<  7: offset 28 (4B): per-channel mac_shift table */
-    int32_t input_channel;                /*!<  8: offset 32 (4B) */
-    int32_t output_channel;               /*!<  9: offset 36 (4B) */
-    int32_t c_div_x_1;                    /*!< 10: offset 40 (4B): input_channel / VLEN - 1 */
-    int32_t c_remainder;                  /*!< 11: offset 44 (4B): (input_channel % VLEN) * feat_bytes */
+    const void *filter_element; /*!<  0: offset  0 (4B) */
+    int32_t filter_height;      /*!<  1: offset  4 (4B) */
+    int32_t filter_width;       /*!<  2: offset  8 (4B) */
+    int32_t filter_y_offset;    /*!<  3: offset 12 (4B) */
+    int32_t filter_n_offset;    /*!<  4: offset 16 (4B) */
+    int32_t mac_shift;          /*!<  5: offset 20 (4B): output.exp - filter.exp - input.exp */
+    const void *bias_element;   /*!<  6: offset 24 (4B) */
+    void *mac_shift_ptr;        /*!<  7: offset 28 (4B): per-channel mac_shift table */
+    int32_t input_channel;      /*!<  8: offset 32 (4B) */
+    int32_t output_channel;     /*!<  9: offset 36 (4B) */
+    int32_t c_div_x_1;          /*!< 10: offset 40 (4B): input_channel / VLEN - 1 */
+    int32_t c_remainder;        /*!< 11: offset 44 (4B): (input_channel % VLEN) * feat_bytes */
 
     union {
         struct {
@@ -72,12 +72,12 @@ struct ConvArgs {
         } c;
     };
 
-    int32_t filter_y_offset_unaligned;              /*!< 16: offset 64 (4B) */
-    int32_t filter_n_offset_unaligned;              /*!< 17: offset 68 (4B) */
-    const void *filter_element_unaligned = nullptr; /*!< 18: offset 72 (4B) */
+    int32_t filter_y_offset_unaligned;    /*!< 16: offset 64 (4B) */
+    int32_t filter_n_offset_unaligned;    /*!< 17: offset 68 (4B) */
+    const void *filter_element_unaligned; /*!< 18: offset 72 (4B) */
 
-    void *input_element = nullptr;
-    void *output_element = nullptr;
+    void *input_element;
+    void *output_element;
     int input_height;
     int input_width;
     int output_height;
@@ -100,8 +100,8 @@ struct ConvArgs {
     int dilation_y_offset_stable;
 #endif
     activation_type_t activation_type;
-    bool is_depthwise = false;
-    quant_type_t quant_type = QUANT_TYPE_NONE;
+    bool is_depthwise;
+    quant_type_t quant_type;
 };
 
 #if __SIZEOF_POINTER__ == 4

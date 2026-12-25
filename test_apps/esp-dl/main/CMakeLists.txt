@@ -7,6 +7,7 @@ set(srcs app_main.cpp
          ops/test_op_elemwise.cpp
          ops/test_op_inverse_sigmoid.cpp
          ops/test_op_norm.cpp
+         ops/test_op_reduce.cpp
          ops/test_op_rotary_embedding.cpp
          ops/test_op_topk.cpp)
 

@@ -209,7 +209,9 @@ bool TensorBase::assign(TensorBase *tensor)
 
     if (this_per_channel || tensor_per_channel) {
         if (this->exponent == tensor->exponent && this->dtype == tensor->dtype) {
-            tool::copy_memory(this->data, tensor->data, this->get_bytes());
+            if (this->data != tensor->data) {
+                tool::copy_memory(this->data, tensor->data, this->get_bytes());
+            }
             return true;
         }
         ESP_LOGE("TensorBase::assign",
@@ -223,8 +225,11 @@ bool TensorBase::assign(TensorBase *tensor)
         return false;
     }
 
-    if (this->exponent == tensor->exponent && this->dtype == tensor->dtype) {
-        tool::copy_memory(this->data, tensor->data, this->get_bytes());
+    if (this->dtype == tensor->dtype &&
+        (this->exponent == tensor->exponent || this->dtype == DATA_TYPE_FLOAT || this->dtype == DATA_TYPE_DOUBLE)) {
+        if (this->data != tensor->data) {
+            tool::copy_memory(this->data, tensor->data, this->get_bytes());
+        }
     } else if (tensor->dtype == DATA_TYPE_FLOAT) {
         float *src_data = (float *)tensor->data;
         float inv_scale = DL_RESCALE(this->exponent);

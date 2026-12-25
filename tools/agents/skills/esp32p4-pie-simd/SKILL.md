@@ -200,7 +200,7 @@ esp.lp.setup lp_id, count_reg, last_label
 | Operand | Meaning |
 |---------|---------|
 | `lp_id` | Loop level: **0 or 1**. Two levels can be **nested** (unlike S3). Put the hottest loop on 0. |
-| `count_reg` | Iteration count. Must be a **PIE-capable AR**: `a0–a5`, `s0–s1`, `s8–s11`, `t3–t6`. **Not** `t0–t2` (`x5–x7`). |
+| `count_reg` | Iteration count. Standard 5-bit RV32 `rs1` (`[19:15]`): **any non-zero GPR** (`x1–x31`, including `t0–t2`). `esp.lp.setup` is an `Xhwlp` (opcode `0x2b`) instruction, not constrained to the 4-bit PIE-AR subset. |
 | `last_label` | Address of the **last instruction of the body** (not the first insn after). Opposite of S3 `loopgtz`. |
 
 ```asm
@@ -223,7 +223,7 @@ esp.lp.setup lp_id, count_reg, last_label
 
 **Restrictions (hard):**
 - **Skip count == 0 yourself.** `esp.lp.setup` compares `>= 0` and must not see a negative count. Conv/MatMul always `beqz count, skip` before `lp.setup`. Do not pass `as-1` if `as` can be 0 without that guard.
-- **Count register must be PIE-legal.** `t2` is fine for `addi`/`bnez`, illegal as the `lp.setup` count. Use `a5` / `t3–t6` / `s*`.
+- **Count register is any RV32 GPR (`x1–x31`).** `esp.lp.setup` (`Xhwlp`, opcode `0x2b`) uses the full 5-bit `rs1` field `[19:15]`, so `t0–t2` are legal alongside `a*`/`s*`/`t3–t6` (verified via `objdump` and ESP32-P4 silicon). Only PIE vector memory/shift instructions are restricted to the 4-bit PIE-AR subset.
 - **`.option norvc`** on the function (already required for PIE kernels). Compressed insns break the 4-byte end-address that `lp.setup` encodes.
 - **`.balign 4`** on the entry.
 - Last insn of the body is the labeled one; it must be a real op, not a branch.
@@ -237,7 +237,7 @@ esp.lp.setup lp_id, count_reg, last_label
 | `lab` | first insn **after** the body | **last** insn **of** the body |
 | Nesting | none | two levels (0, 1) |
 | Count 0 | skipped by `loopgtz` | must `beqz` yourself |
-| Count register | any AR | PIE-capable AR only |
+| Count register | any AR | any RV32 GPR (`x1–x31`, 5-bit `rs1`) |
 
 **When to fall back:** s16 `conv2d_11cn` in-tree still uses a software loop in places; MatMul s8/s16 native-KN uses `lp.setup`. If the assembler rejects the end label distance, or you need a branch in the body, use `addi`/`bnez`.
 

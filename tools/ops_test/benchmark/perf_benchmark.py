@@ -403,6 +403,22 @@ def record_benchmarks(dut, config, target):
     numbers and runs in the check_espdl_ops_perf job. Accepting a reviewed
     change therefore only has to re-run the cheap half.
     """
+    testsuite = getattr(dut, "testsuite", None)
+    failed_cases = getattr(testsuite, "failed_cases", None)
+    if failed_cases is None and testsuite is not None:
+        failed_cases = [
+            case
+            for case in getattr(testsuite, "testcases", ())
+            if getattr(case, "result", None) == "FAIL"
+        ]
+    if failed_cases:
+        print(
+            "Skipping benchmark recording for {} ({} failed Unity case(s))".format(
+                config, len(failed_cases)
+            )
+        )
+        return
+
     benchmarks = parse_benchmarks(_read_dut_log(dut))
     if not benchmarks:
         raise AssertionError(

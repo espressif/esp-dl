@@ -4,6 +4,6 @@
 
 from __future__ import annotations
 
-from . import conv, elemwise
+from . import conv, elemwise, layernorm, lpnorm, reduce, rmsnorm
 
-__all__ = ["conv", "elemwise"]
+__all__ = ["conv", "elemwise", "layernorm", "lpnorm", "reduce", "rmsnorm"]

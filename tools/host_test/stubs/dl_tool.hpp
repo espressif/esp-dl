@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <string.h>
 #include <type_traits>
@@ -32,6 +33,15 @@ static inline void *malloc_aligned(size_t n, int)
 static inline void *calloc_aligned(size_t n, size_t s, int)
 {
     return std::calloc(n, s);
+}
+
+static inline float *gen_lut_8bit(float *table, int exponent, std::function<float(float)> func)
+{
+    const float scale = dl::pow2_f32(exponent);
+    for (int i = -128; i <= 127; ++i) {
+        table[i + 128] = func(static_cast<float>(i) * scale);
+    }
+    return table;
 }
 
 static inline int round_half_up(float value)
@@ -127,7 +137,7 @@ struct RightShiftRounder {
     static constexpr int kBits = static_cast<int>(sizeof(T) * 8);
 
     int shift;
-#if DL_HOST_ROUND_HALF_EVEN
+#if CONFIG_ROUND_HALF_EVEN_ENABLED || DL_HOST_ROUND_HALF_EVEN
     UT half;
     UT mask;
 #else
@@ -142,7 +152,7 @@ struct RightShiftRounder {
 
     inline explicit RightShiftRounder(int s) :
         shift(s)
-#if DL_HOST_ROUND_HALF_EVEN
+#if CONFIG_ROUND_HALF_EVEN_ENABLED || DL_HOST_ROUND_HALF_EVEN
         ,
         half(static_cast<UT>(static_cast<UT>(1) << (s - 1))),
         mask(static_cast<UT>((half << 1) - 1))
@@ -157,7 +167,7 @@ struct RightShiftRounder {
     inline T operator()(T value) const
     {
         const T q = static_cast<T>(value >> shift);
-#if DL_HOST_ROUND_HALF_EVEN
+#if CONFIG_ROUND_HALF_EVEN_ENABLED || DL_HOST_ROUND_HALF_EVEN
         const UT rem = static_cast<UT>(static_cast<UT>(value) & mask);
         return static_cast<T>(q + static_cast<T>((rem + (static_cast<UT>(q) & 1)) > half));
 #else

@@ -282,7 +282,14 @@ __attribute__((noinline, cold)) void resize_linear_2d_q14_slow(const resizeArgsT
         args, in_xp, x_weight, shift, [shift](int32_t acc) { return tool::shift_and_round(acc, shift); });
 }
 
-inline void resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
+#if defined(__riscv) && !defined(__clang__)
+// Keep the hot bilinear inner loop 8-byte aligned on RISC-V (e.g. ESP32-P4)
+// so unrelated link-layout shifts cannot drop the loop head onto a 2-byte
+// halfword boundary and trigger dual-issue front-end fetch stalls.
+__attribute__((optimize("align-loops=8")))
+#endif
+inline void
+resize_linear_2d_q14(const resizeArgsType<int8_t> &args)
 {
     int in_x;
     float x_ratio_0, x_ratio_1;

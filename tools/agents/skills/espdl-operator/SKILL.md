@@ -50,7 +50,7 @@ zero-overhead runtime dispatch, dual-core reuse, and link-time `--gc-sections` s
 Module (dl/module/include/dl_module_<op>.hpp)
   └─ Thin shell: deserialize(), get_output_shape(), forward() -> base::<Base>()
        └─ Base Executor (dl/base/dl_base_<base>.hpp/.cpp)
-            └─ fill_args(), select_kernel(), noinline try_dispatch_dual_core() -> forward_dual_core()
+            └─ check_args(), fill_args(), select_kernel(), inline try_dispatch_dual_core() -> noinline split_and_dispatch_dual_core()
                  └─ Kernel Table (dl/base/kernel/dl_<base>_kernel.hpp/.cpp)
                       └─ ABI-locked Args + packed uint8_t/uint16_t key + std::lower_bound over select/dl_<op>_select.inc
                            ├─ C Reference (dl/base/kernel/dl_<base>_c.hpp/.cpp): 1-arg dl_c_<dtype>_<op>(void *args)
@@ -147,13 +147,15 @@ operators, multi-op families, or anything with SIMD/alignment/dtype kernel varia
 |----------|-------------|---------------------------|
 | **Convolution / Gemm / MatMul** | Table-driven Base (`conv`) | `dl_module_conv.hpp`, `dl_base_conv.*`, `dl_conv_kernel.*`, `spec/rules/conv.py`, `strip_cases/conv.py` |
 | **Elementwise binary (16 ops)** | Table-driven Base (`elemwise`) | `dl_module_elemwise.hpp`, `dl_base_elemwise.*`, `dl_elemwise_kernel.*`, `spec/rules/elemwise.py`, `strip_cases/elemwise.py` |
-| **Reduce / Normalization** | Table-driven Base (target pattern; legacy files still in tree until refactored) | Follow `references/esp-dl-templates.md` §1 (1-arg Base + Kernel + `spec/rules/`) |
+| **Reduce (10 ops)** | Table-driven Base (`reduce`) | `dl_module_reduce.hpp`, `dl_base_reduce.*`, `dl_reduce_kernel.*`, `spec/rules/reduce.py`, `strip_cases/reduce.py` |
+| **Normalization** | Table-driven Bases (`layernorm`, `lpnorm`, `rmsnorm`) | `dl_module_{layer,lp,rms}_normalization.hpp`, `dl_base_{layernorm,lpnorm,rmsnorm}.*`, `spec/rules/*norm.py`, `strip_cases/*norm.py` |
 | **Pooling / Unary Compute** | Table-driven Base (recommended when refactoring/adding SIMD) | Follow `references/esp-dl-templates.md` §1 |
 | **Activation (LUT)** | Lightweight Module (no `.inc` kernel table) | `dl_module_lut.hpp`, `dl_module_hard_swish.hpp` |
 | **Shape manipulation** | Lightweight Module (no Base layer) | `dl_module_reshape.hpp`, `dl_module_transpose.hpp` |
 
-Always read `references/esp-dl-templates.md` and inspect `dl_base_conv.*` / `dl_conv_kernel.*` /
-`spec/rules/conv.py` / `tools/host_test/strip_cases/conv.py` before writing code.
+Always read `references/esp-dl-templates.md` and inspect a minimal clean reference such as
+`dl_base_layernorm.*` / `dl_layernorm_kernel.*` / `spec/rules/layernorm.py` (or `elemwise` /
+`reduce` / `conv` for multi-op or complex alignment/broadcast patterns) before writing code.
 
 ### 1.3 Determine Data-Type Scope (`int8`, `int16`, `float32`)
 
@@ -263,22 +265,23 @@ three pairs of files:
 - Encapsulate operator attributes in a lightweight C++ class `dl::base::<Base>` with
   `operator()(TensorBase *..., runtime_mode_t mode = RUNTIME_MODE_AUTO) const`, allowing callers
   to invoke the Base layer directly without FlatBuffers.
-- `fill_args()`: validate shapes/dtypes, coalesce contiguous dimensions (e.g., 2D row/inner or
-  N-D odometer tables), precompute exponents/scales/strides/alignment remainders.
-  - Keep a single unzeroed `<Base>Args args;` on the `operator()` stack and explicitly assign every
-    field in `fill_args()` (avoid redundant `Args args[2] = {}` / `args = {}` `memset`s).
+- Split argument preparation into `check_args(...)` + `fill_args(...)`:
+  - `check_args()`: validate shapes/dtypes/limits first, **before** allocating `<Base>Args` on the stack,
+    so invalid calls fail fast without touching the args frame.
+  - `fill_args()`: coalesce contiguous dimensions (e.g., 2D row/inner or N-D odometer tables) and
+    precompute exponents/scales/strides/alignment remainders into a single unzeroed `<Base>Args args;`
+    by explicitly assigning every field (avoid redundant `args = {}` `memset`s).
   - Use shifts/masks for runtime power-of-two VLEN divisions (`16 / elem_bytes`), avoiding hardware
     or software integer `div`/`rem` on hot setup paths.
 - Multi-core dispatch (gate solely on `#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1`, NOT on PIE macros,
   so non-PIE dual-core chips like ESP32 benefit as well):
-  - Implement a `__attribute__((noinline))` helper
-    `static bool try_dispatch_dual_core(<base>_fn_t fn, const <Base>Args &args, runtime_mode_t mode, ...)`
-    and call `if (!try_dispatch_dual_core(fn, args, mode)) { fn(&args); }` from `operator()`.
-  - Place `mode`, geometry, and `mode == RUNTIME_MODE_AUTO` threshold early-returns **before**
-    declaring `<Base>Args tasks[2];`, and copy `tasks[0] = args; tasks[1] = args;` only once a split
-    is confirmed. When it returns `false`, the `tasks[2]` frame has already been popped so single-core
-    execution of `fn(&args)` never carries double-`Args` stack overhead (and GCC shrink-wrapping on
-    RISC-V skips allocating the frame entirely on early return).
+  - Implement a lightweight inline `try_dispatch_dual_core(<base>_fn_t fn, <Base>Args &args, runtime_mode_t mode)`
+    that checks `mode`, splittable geometry, and the `mode == RUNTIME_MODE_AUTO` threshold first,
+    then delegates to a `__attribute__((noinline))` helper
+    `static void split_and_dispatch_dual_core(<base>_fn_t fn, <Base>Args &t0)` when a split is confirmed.
+  - Reuse caller-owned `t0` in place for Core 0 and allocate only a single copy `<Base>Args t1 = t0;`
+    for Core 1 inside the `noinline` helper. On the single-core fast path (`try_dispatch_dual_core`
+    returns `false`), zero extra `Args` stack frame is allocated.
   - Thresholds apply **only** to `RUNTIME_MODE_AUTO`; `RUNTIME_MODE_MULTI_CORE` must bypass size/MAC
     thresholds whenever the tensor geometry is splittable (this also ensures small-tensor dual-core
     unit tests actually exercise the split path).
@@ -596,7 +599,7 @@ Do **not** consider the task complete until documentation is updated:
 - [ ] `esp-dl/dl/module/include/dl_module_<op>.hpp` — Thin Module class (`deserialize`, `get_output_shape`, `forward` delegating to `base::<Base>`)
 - [ ] `esp-dl/dl/base/kernel/dl_<base>_kernel.hpp/.cpp` — ABI-locked `Args` (`static_assert`), `pack_key`, `#include "select/dl_<op>_select.inc"`, `std::lower_bound`
 - [ ] `esp-dl/dl/base/kernel/dl_<base>_c.hpp/.cpp` — Self-contained 1-arg C reference kernels (`s8`, `s16`, `f32`)
-- [ ] `esp-dl/dl/base/dl_base_<base>.hpp/.cpp` — Base executor (`fill_args`, `noinline try_dispatch_dual_core`, `forward_dual_core`)
+- [ ] `esp-dl/dl/base/dl_base_<base>.hpp/.cpp` — Base executor (`check_args`, `fill_args`, inline `try_dispatch_dual_core`, `noinline split_and_dispatch_dual_core`)
 - [ ] `esp-dl/dl/base/isa/tie728/dl_tie728_<base>.S` — S3 PIE V1 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
 - [ ] `esp-dl/dl/base/isa/esp32p4/dl_esp32p4_<base>.S` — P4/S31 PIE V2 1-arg kernels with `.section .text.<sym>, "ax", @progbits` (when optimizing)
 

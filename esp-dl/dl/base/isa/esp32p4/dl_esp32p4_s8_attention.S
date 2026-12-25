@@ -331,7 +331,7 @@ dl_esp32p4_s8_attention_pv_qacc:
 
     # 16 int32 lanes -> tmp16, then acc[d] += lane * deq.
     # Inlined esp32p4_save_qacc_as_32bit (this file does not include
-    # dl_esp32p4_common.S). Lane order is 0..15, matching the byte order of
+    # dl_esp32p4_common.inc). Lane order is 0..15, matching the byte order of
     # the vector operand — same contract avgpool2d relies on.
 
 

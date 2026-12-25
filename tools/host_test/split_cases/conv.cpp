@@ -8,10 +8,7 @@
 #include <cstring>
 #include <vector>
 
-// Expose Conv::try_dispatch_dual_core directly from the real dl_base_conv.cpp without mocking it.
-#define private public
 #include "dl_base_conv.hpp"
-#undef private
 #include "dl_conv_kernel.hpp"
 
 #if !(CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST)
@@ -42,6 +39,12 @@ void forward_dual_core(dual_core_task_t, void *a0, void *a1)
 using namespace dl;
 using namespace dl::base;
 
+// Standard C++ derived accessor to reach protected Conv::Impl without macro UB.
+struct ConvTestAccessor : dl::base::Conv {
+    using dl::base::Conv::Impl;
+};
+using ConvImpl = ConvTestAccessor::Impl;
+
 static void dummy_task(void *)
 {
 }
@@ -49,9 +52,11 @@ static void dummy_task(void *)
 static int capture_split(const ConvArgs &orig, ConvArgs pair[2], runtime_mode_t mode)
 {
     g_dual_core_calls = 0;
-    const bool dispatched = Conv::try_dispatch_dual_core(&dummy_task, orig, mode);
+    ConvArgs copy = orig;
+    const bool dispatched = ConvImpl::try_dispatch_dual_core(&dummy_task, copy, mode);
     if (!dispatched) {
         assert(g_dual_core_calls == 0);
+        assert(std::memcmp(&copy, &orig, sizeof(orig)) == 0);
         pair[0] = orig;
         return 1;
     }
@@ -485,8 +490,144 @@ static void check_numeric_parity(const SplitNumericCase &tc)
 }
 #endif
 
+static void test_check_and_fill_args()
+{
+    alignas(16) int8_t in8[1 * 4 * 4 * 16] = {};
+    alignas(16) int8_t out8[1 * 4 * 4 * 8] = {};
+    alignas(16) int8_t filt8[3 * 3 * 16 * 8] = {};
+    alignas(16) int32_t bias32[8] = {};
+    alignas(16) int16_t in16[1 * 4 * 4 * 16] = {};
+    alignas(16) int16_t out16[1 * 4 * 4 * 8] = {};
+    alignas(16) int16_t filt16[3 * 3 * 16 * 8] = {};
+    alignas(16) int64_t bias64[8] = {};
+
+    TensorBase in_2d_s8{{1, 4, 4, 16}, {false, true, -6}, DATA_TYPE_INT8, in8};
+    TensorBase filt_2d_s8{{3, 3, 16, 8}, {false, true, -7}, DATA_TYPE_INT8, filt8};
+    TensorBase bias_s32{{8}, {false, true, -13}, DATA_TYPE_INT32, bias32};
+    TensorBase out_2d_s8{{1, 4, 4, 8}, {false, true, -5}, DATA_TYPE_INT8, out8};
+
+    Conv conv2d(ReLU, {1, 1, 1, 1}, {1, 1}, {1, 1}, 1);
+    quant_type_t qt = QUANT_TYPE_NONE;
+
+    // 1) check_args rejection paths
+    assert(!ConvImpl::check_args(conv2d, nullptr, &filt_2d_s8, &bias_s32, &out_2d_s8, &qt));
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, nullptr, &bias_s32, &out_2d_s8, &qt));
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, &filt_2d_s8, &bias_s32, nullptr, &qt));
+
+    Conv bad_act(PReLU, {1, 1, 1, 1}, {1, 1}, {1, 1}, 1);
+    assert(!ConvImpl::check_args(bad_act, &in_2d_s8, &filt_2d_s8, &bias_s32, &out_2d_s8, &qt));
+
+    TensorBase bad_dt = out_2d_s8;
+    bad_dt.dtype = DATA_TYPE_FLOAT;
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, &filt_2d_s8, &bias_s32, &bad_dt, &qt));
+
+    TensorBase bad_bias = bias_s32;
+    bad_bias.dtype = DATA_TYPE_INT64;
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, &filt_2d_s8, &bad_bias, &out_2d_s8, &qt));
+
+    Conv bad_2d_params(Linear, {1, 1}, {1, 1}, {1, 1}, 1);
+    assert(!ConvImpl::check_args(bad_2d_params, &in_2d_s8, &filt_2d_s8, nullptr, &out_2d_s8, &qt));
+
+    TensorBase bad_rank = in_2d_s8;
+    bad_rank.shape = {1, 16};
+    assert(!ConvImpl::check_args(conv2d, &bad_rank, &filt_2d_s8, nullptr, &out_2d_s8, &qt));
+
+    Conv bad_group(Linear, {1, 1, 1, 1}, {1, 1}, {1, 1}, 4);
+    assert(!ConvImpl::check_args(bad_group, &in_2d_s8, &filt_2d_s8, nullptr, &out_2d_s8, &qt));
+
+    TensorBase in_1d_s8{{1, 4, 16}, {false, true, -6}, DATA_TYPE_INT8, in8};
+    TensorBase filt_1d_s8{{3, 16, 8}, {false, true, -7}, DATA_TYPE_INT8, filt8};
+    TensorBase out_1d_s8{{1, 4, 8}, {false, true, -5}, DATA_TYPE_INT8, out8};
+    Conv bad_1d_params(Linear, {1}, {1}, {1}, 1);
+    assert(!ConvImpl::check_args(bad_1d_params, &in_1d_s8, &filt_1d_s8, nullptr, &out_1d_s8, &qt));
+
+#if CONFIG_PIE_V1_BOOST
+    TensorBase pc_filt = filt_2d_s8;
+    pc_filt.exponent.per_ch = true;
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, &pc_filt, nullptr, &out_2d_s8, &qt));
+
+    TensorBase neg_shift_out = out_2d_s8;
+    neg_shift_out.exponent.val = -20; // -20 - (-7) - (-6) = -7 < 0
+    assert(!ConvImpl::check_args(conv2d, &in_2d_s8, &filt_2d_s8, nullptr, &neg_shift_out, &qt));
+#endif
+
+    // 2) 0xFF stack-poisoned fill_args across 2D std, 2D dw, 1D std (W8A16), and 1D dw (s16)
+    auto verify_poisoned = [](const Conv &op,
+                              TensorBase *in,
+                              TensorBase *filt,
+                              TensorBase *bias,
+                              TensorBase *out,
+                              quant_type_t expect_qt,
+                              bool expect_dw,
+                              bool expect_pc) {
+        quant_type_t got_qt = QUANT_TYPE_NONE;
+        assert(ConvImpl::check_args(op, in, filt, bias, out, &got_qt));
+        assert(got_qt == expect_qt);
+
+        ConvImpl::MacShiftOwner owner;
+        ConvArgs args;
+        std::memset(&args, 0xFF, sizeof(args));
+        assert(ConvImpl::fill_args(op, args, owner, got_qt, in, filt, bias, out));
+
+        assert(args.input_element == in->get_element_ptr());
+        assert(args.output_element == out->get_element_ptr());
+        assert(args.filter_element == filt->get_element_ptr());
+        assert(args.bias_element == (bias ? bias->get_element_ptr() : nullptr));
+        assert(args.is_depthwise == expect_dw);
+        assert(args.quant_type == expect_qt);
+        assert(args.activation_type == op.activation());
+        assert(args.filter_n_offset == 0);
+        assert(args.filter_y_offset_unaligned == 0);
+        assert(args.filter_n_offset_unaligned == 0);
+        if (expect_pc) {
+            assert(args.mac_shift == INT_MIN);
+            assert(args.mac_shift_ptr != nullptr && args.mac_shift_ptr == owner.ptr);
+        } else {
+            assert(args.mac_shift_ptr == nullptr);
+            assert(args.mac_shift == out->exponent - filt->exponent - in->exponent);
+        }
+#if !(CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST)
+        run_c_conv(args);
+#endif
+    };
+
+    // 2D standard s8 (with bias, per-tensor)
+    verify_poisoned(conv2d, &in_2d_s8, &filt_2d_s8, &bias_s32, &out_2d_s8, QUANT_TYPE_SYMM_8BIT, false, false);
+
+    // 2D depthwise s8 (no bias, HWC1 filter layout)
+    TensorBase dw_in_s8{{1, 4, 4, 8}, {false, true, -6}, DATA_TYPE_INT8, in8};
+    TensorBase dw_filt_s8{{3, 3, 8, 1}, {false, true, -7}, DATA_TYPE_INT8, filt8};
+    TensorBase dw_out_s8{{1, 4, 4, 8}, {false, true, -5}, DATA_TYPE_INT8, out8};
+    Conv dw2d(Linear, {1, 1, 1, 1}, {1, 1}, {1, 1}, 8);
+    verify_poisoned(dw2d, &dw_in_s8, &dw_filt_s8, nullptr, &dw_out_s8, QUANT_TYPE_SYMM_8BIT, true, false);
+
+    // 1D standard W8A16 (with INT64 bias)
+    TensorBase in_1d_s16{{1, 4, 16}, {false, true, -8}, DATA_TYPE_INT16, in16};
+    TensorBase out_1d_s16{{1, 4, 8}, {false, true, -7}, DATA_TYPE_INT16, out16};
+    TensorBase bias_s64{{8}, {false, true, -15}, DATA_TYPE_INT64, bias64};
+    Conv conv1d(ReLU, {1, 1}, {1}, {1}, 1);
+    verify_poisoned(conv1d, &in_1d_s16, &filt_1d_s8, &bias_s64, &out_1d_s16, QUANT_TYPE_SYMM_W8A16, false, false);
+
+    // 1D depthwise s16 (no bias, WC1 filter layout)
+    TensorBase dw_in_1d_s16{{1, 4, 8}, {false, true, -8}, DATA_TYPE_INT16, in16};
+    TensorBase dw_filt_1d_s16{{3, 8, 1}, {false, true, -8}, DATA_TYPE_INT16, filt16};
+    TensorBase dw_out_1d_s16{{1, 4, 8}, {false, true, -8}, DATA_TYPE_INT16, out16};
+    Conv dw1d(Linear, {1, 1}, {1}, {1}, 8);
+    verify_poisoned(dw1d, &dw_in_1d_s16, &dw_filt_1d_s16, nullptr, &dw_out_1d_s16, QUANT_TYPE_SYMM_16BIT, true, false);
+
+#if !CONFIG_PIE_V1_BOOST
+    // 2D standard s16 per-channel exponent
+    TensorBase in_2d_s16{{1, 4, 4, 16}, {false, true, -8}, DATA_TYPE_INT16, in16};
+    TensorBase filt_2d_s16_pc{{3, 3, 16, 8}, {true, true, -8}, DATA_TYPE_INT16, filt16};
+    TensorBase out_2d_s16{{1, 4, 4, 8}, {false, true, -8}, DATA_TYPE_INT16, out16};
+    verify_poisoned(conv2d, &in_2d_s16, &filt_2d_s16_pc, nullptr, &out_2d_s16, QUANT_TYPE_SYMM_16BIT, false, true);
+#endif
+}
+
 int main()
 {
+    test_check_and_fill_args();
+
     int checked = 0;
 
     // 1. Exact threshold boundary tests (thresh - 1 -> 1 task; thresh -> 2 tasks)

@@ -1,5 +1,5 @@
 #include "dl_esp32p4_s8.S"
-#include "dl_esp32p4_common.S"
+#include "dl_esp32p4_common.inc"
 
     .section .text.dl_esp32p4_s8_resize_nearest_2x2_c1, "ax", @progbits
     .align 2

@@ -98,13 +98,34 @@ void forward_dual_core(dual_core_task_t, void *a0, void *a1)
 } // namespace base
 } // namespace dl
 
-// Expose ElemwiseCore private helpers directly from the real dl_base_elemwise.cpp without mocking them.
-#define private public
 #include "dl_base_elemwise.cpp"
-#undef private
 
 using namespace dl;
 using namespace dl::base;
+
+static_assert(sizeof(dl::base::Add) == 1, "ElemwiseBase EBO must preserve 1-byte stateless executor");
+
+// Expose protected ElemwiseBase::Impl and op-specific Impl structs via standard C++ derived-class using (no macro UB).
+struct ElemwiseTestAccessor : dl::base::ElemwiseBase {
+    using dl::base::ElemwiseBase::Impl;
+};
+struct MulTestAccessor : dl::base::Mul {
+    using dl::base::Mul::Impl;
+};
+struct DivTestAccessor : dl::base::Div {
+    using dl::base::Div::Impl;
+};
+struct PowTestAccessor : dl::base::Pow {
+    using dl::base::Pow::Impl;
+};
+struct ModTestAccessor : dl::base::Mod {
+    using dl::base::Mod::Impl;
+};
+using ElemwiseImpl = ElemwiseTestAccessor::Impl;
+using MulImpl = MulTestAccessor::Impl;
+using DivImpl = DivTestAccessor::Impl;
+using PowImpl = PowTestAccessor::Impl;
+using ModImpl = ModTestAccessor::Impl;
 
 static int g_checks = 0;
 
@@ -161,12 +182,14 @@ static TensorBase make_tensor(const std::vector<int> &shape, dtype_t dt, uintptr
 static int capture_split(const ElemwiseArgs &orig,
                          ElemwiseArgs pair[2],
                          runtime_mode_t mode,
-                         ElemwiseCore::DualCoreThreshold thr)
+                         ElemwiseImpl::DualCoreThreshold thr)
 {
     g_dual_core_calls = 0;
-    const bool dispatched = ElemwiseCore::try_dispatch_dual_core(&dummy_kernel, orig, mode, thr);
+    ElemwiseArgs copy = orig;
+    const bool dispatched = ElemwiseImpl::try_dispatch_dual_core(&dummy_kernel, copy, mode, thr);
     if (!dispatched) {
         assert(g_dual_core_calls == 0);
+        assert(std::memcmp(&copy, &orig, sizeof(orig)) == 0);
         pair[0] = orig;
         return 1;
     }
@@ -178,7 +201,7 @@ static int capture_split(const ElemwiseArgs &orig,
 
 static void verify_split_invariants(const ElemwiseArgs &orig,
                                     runtime_mode_t mode,
-                                    ElemwiseCore::DualCoreThreshold thr,
+                                    ElemwiseImpl::DualCoreThreshold thr,
                                     int expect_tasks)
 {
     ElemwiseArgs pair[2] = {};
@@ -329,7 +352,7 @@ static void test_strategy_invariants()
     };
 
     const uintptr_t align_offsets[] = {0u, 1u, 3u, 8u};
-    const ElemwiseCore::DualCoreThreshold zero_thr{0, 0, true};
+    const ElemwiseImpl::DualCoreThreshold zero_thr{0, 0, true};
 
     // --- Strategy A: 1D ---
     struct ShapePair {
@@ -393,7 +416,7 @@ static void test_strategy_invariants()
                     TensorBase in1 = make_tensor(c.s1, dt.in_dt, uintptr_t(0x20000000u) + off);
                     TensorBase out = make_tensor(out_shape, dt.out_dt, uintptr_t(0x30000000u) + off);
                     ElemwiseArgs args = {};
-                    const bool ok = ElemwiseCore::fill_default_args(args, &in0, &in1, &out, false, c.commutative);
+                    const bool ok = ElemwiseImpl::fill_default_args(args, &in0, &in1, &out, false, c.commutative);
                     assert(ok);
                     if (expect_outer_mode == 0) {
                         assert(args.outer_dims == 0 && args.rows == 1);
@@ -423,7 +446,7 @@ static void test_strategy_invariants()
         TensorBase in1 = make_tensor({1, 8}, DATA_TYPE_INT16, 0x20000000u);
         TensorBase out = make_tensor({3, 8}, DATA_TYPE_BOOL, 0x30000000u);
         ElemwiseArgs a = {};
-        assert(ElemwiseCore::fill_default_args(a, &in0, &in1, &out, false, false));
+        assert(ElemwiseImpl::fill_default_args(a, &in0, &in1, &out, false, false));
         assert((elemwise_key_from_args(a, true) >> 4) == 1);
         ElemwiseArgs pair[2] = {};
         assert(capture_split(a, pair, RUNTIME_MODE_MULTI_CORE, zero_thr) == 2);
@@ -436,7 +459,7 @@ static void test_strategy_invariants()
         TensorBase in1_3d = make_tensor({1, 3, 1}, DATA_TYPE_INT16, 0x20000000u);
         TensorBase out_3d = make_tensor({3, 3, 8}, DATA_TYPE_BOOL, 0x30000000u);
         ElemwiseArgs a3 = {};
-        assert(ElemwiseCore::fill_default_args(a3, &in0_3d, &in1_3d, &out_3d, false, false));
+        assert(ElemwiseImpl::fill_default_args(a3, &in0_3d, &in1_3d, &out_3d, false, false));
         assert((elemwise_key_from_args(a3, true) >> 4) == 1);
         assert(capture_split(a3, pair, RUNTIME_MODE_MULTI_CORE, zero_thr) == 2);
         assert((reinterpret_cast<uintptr_t>(pair[1].output_element) & 15u) == 8u);
@@ -453,7 +476,7 @@ static void test_auto_thresholds()
         TensorBase in1 = make_tensor({n1 ? 1 : d0}, in_dt, 0x20000000u);
         TensorBase out = make_tensor({d0}, out_dt, 0x30000000u);
         ElemwiseArgs a = {};
-        assert(ElemwiseCore::fill_default_args(a, &in0, &in1, &out, false, true));
+        assert(ElemwiseImpl::fill_default_args(a, &in0, &in1, &out, false, true));
         return a;
     };
     auto make_2d = [](int rows, int d0, dtype_t in_dt, dtype_t out_dt) {
@@ -461,7 +484,7 @@ static void test_auto_thresholds()
         TensorBase in1 = make_tensor({1, d0}, in_dt, 0x20000000u);
         TensorBase out = make_tensor({rows, d0}, out_dt, 0x30000000u);
         ElemwiseArgs a = {};
-        assert(ElemwiseCore::fill_default_args(a, &in0, &in1, &out, false, true));
+        assert(ElemwiseImpl::fill_default_args(a, &in0, &in1, &out, false, true));
         return a;
     };
 
@@ -490,15 +513,15 @@ static void test_auto_thresholds()
     {
         ElemwiseArgs below = make_1d(kAddNN - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         ElemwiseArgs at = make_1d(kAddNN, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
-        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(below), 1);
-        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(at), 2);
+        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(below), 1);
+        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(at), 2);
     }
     // s8 1D Add _N1
     {
         ElemwiseArgs below = make_1d(kAddN1 - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
         ElemwiseArgs at = make_1d(kAddN1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
-        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(below), 1);
-        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(at), 2);
+        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(below), 1);
+        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(at), 2);
     }
     // s16->bool 1D Compare _NN: threshold MUST scale by in_dtype (2B), not out_dtype (1B)!
     {
@@ -509,15 +532,15 @@ static void test_auto_thresholds()
 #endif
         ElemwiseArgs below = make_1d(s16_thresh_elems - 1, DATA_TYPE_INT16, DATA_TYPE_BOOL, false);
         ElemwiseArgs at = make_1d(s16_thresh_elems, DATA_TYPE_INT16, DATA_TYPE_BOOL, false);
-        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(below), 1);
-        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(at), 2);
+        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(below), 1);
+        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(at), 2);
     }
     // f32 1D _NN: 16384B = 4096 floats on all dual-core targets
     {
         ElemwiseArgs below = make_1d(4095, DATA_TYPE_FLOAT, DATA_TYPE_FLOAT, false);
         ElemwiseArgs at = make_1d(4096, DATA_TYPE_FLOAT, DATA_TYPE_FLOAT, false);
-        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(below), 1);
-        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(at), 2);
+        verify_split_invariants(below, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(below), 1);
+        verify_split_invariants(at, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(at), 2);
     }
 
     // 2. 2D PIE row_eq_bytes thresholds (short unaligned rows vs long rows vs aligned rows)
@@ -528,25 +551,25 @@ static void test_auto_thresholds()
 #if CONFIG_PIE_V2_BOOST
         ElemwiseArgs align_60 = make_2d(60, 512, DATA_TYPE_INT8, DATA_TYPE_INT8);
         ElemwiseArgs align_61 = make_2d(61, 512, DATA_TYPE_INT8, DATA_TYPE_INT8);
-        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_256), 2);
-        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_512), 2);
-        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(long_6), 1);
-        verify_split_invariants(align_60, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(align_60), 1);
-        verify_split_invariants(align_61, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(align_61), 2);
+        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_256), 2);
+        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_512), 2);
+        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(long_6), 1);
+        verify_split_invariants(align_60, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(align_60), 1);
+        verify_split_invariants(align_61, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(align_61), 2);
 #elif CONFIG_PIE_V1_BOOST
         ElemwiseArgs short_896 = make_2d(896, 19, DATA_TYPE_INT8, DATA_TYPE_INT8);
         ElemwiseArgs align_240 = make_2d(240, 512, DATA_TYPE_INT8, DATA_TYPE_INT8);
         ElemwiseArgs align_241 = make_2d(241, 512, DATA_TYPE_INT8, DATA_TYPE_INT8);
-        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_256), 1);
-        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_512), 1);
-        verify_split_invariants(short_896, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_896), 2);
-        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(long_6), 1);
-        verify_split_invariants(align_240, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(align_240), 1);
-        verify_split_invariants(align_241, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(align_241), 2);
+        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_256), 1);
+        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_512), 1);
+        verify_split_invariants(short_896, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_896), 2);
+        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(long_6), 1);
+        verify_split_invariants(align_240, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(align_240), 1);
+        verify_split_invariants(align_241, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(align_241), 2);
 #else
-        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_256), 2);
-        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(short_512), 2);
-        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(long_6), 2);
+        verify_split_invariants(short_256, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_256), 2);
+        verify_split_invariants(short_512, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(short_512), 2);
+        verify_split_invariants(long_6, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(long_6), 2);
 #endif
     }
 
@@ -554,44 +577,44 @@ static void test_auto_thresholds()
     {
         ElemwiseArgs mul_nn_lo = make_1d(kMulNN - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         ElemwiseArgs mul_nn_hi = make_1d(kMulNN, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
-        verify_split_invariants(mul_nn_lo, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_nn_lo), 1);
-        verify_split_invariants(mul_nn_hi, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_nn_hi), 2);
+        verify_split_invariants(mul_nn_lo, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_nn_lo), 1);
+        verify_split_invariants(mul_nn_hi, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_nn_hi), 2);
 
         ElemwiseArgs mul_n1_lo = make_1d(kMulN1 - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
         ElemwiseArgs mul_n1_hi = make_1d(kMulN1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
-        verify_split_invariants(mul_n1_lo, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_n1_lo), 1);
-        verify_split_invariants(mul_n1_hi, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_n1_hi), 2);
+        verify_split_invariants(mul_n1_lo, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_n1_lo), 1);
+        verify_split_invariants(mul_n1_hi, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_n1_hi), 2);
 
         ElemwiseArgs div_nn_lo = make_1d(1023, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         ElemwiseArgs div_nn_hi = make_1d(1024, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
-        verify_split_invariants(div_nn_lo, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_nn_lo), 1);
-        verify_split_invariants(div_nn_hi, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_nn_hi), 2);
+        verify_split_invariants(div_nn_lo, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_nn_lo), 1);
+        verify_split_invariants(div_nn_hi, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_nn_hi), 2);
 
         ElemwiseArgs div_n1_lo = make_1d(kDivN1 - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
         ElemwiseArgs div_n1_hi = make_1d(kDivN1, DATA_TYPE_INT8, DATA_TYPE_INT8, true);
-        verify_split_invariants(div_n1_lo, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_n1_lo), 1);
-        verify_split_invariants(div_n1_hi, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_n1_hi), 2);
+        verify_split_invariants(div_n1_lo, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_n1_lo), 1);
+        verify_split_invariants(div_n1_hi, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_n1_hi), 2);
 
         // Div _1N with LUT present uses the higher LUT threshold (same as _N1).
         static const int8_t dummy_lut[256] = {};
         ElemwiseArgs div_lut = make_1d(kDivN1 - 1, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         div_lut.bcast = ElemwiseBcast::_1N;
         div_lut.table = dummy_lut;
-        verify_split_invariants(div_lut, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_lut), 1);
+        verify_split_invariants(div_lut, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_lut), 1);
         div_lut = make_1d(kDivN1, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         div_lut.bcast = ElemwiseBcast::_1N;
         div_lut.table = dummy_lut;
-        verify_split_invariants(div_lut, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_lut), 2);
+        verify_split_invariants(div_lut, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_lut), 2);
 
         ElemwiseArgs pow_lo = make_1d(63, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         ElemwiseArgs pow_hi = make_1d(64, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
-        verify_split_invariants(pow_lo, RUNTIME_MODE_AUTO, ElemwiseCore::pow_dual_core_threshold(pow_lo), 1);
-        verify_split_invariants(pow_hi, RUNTIME_MODE_AUTO, ElemwiseCore::pow_dual_core_threshold(pow_hi), 2);
+        verify_split_invariants(pow_lo, RUNTIME_MODE_AUTO, PowImpl::dual_core_threshold(pow_lo), 1);
+        verify_split_invariants(pow_hi, RUNTIME_MODE_AUTO, PowImpl::dual_core_threshold(pow_hi), 2);
 
         ElemwiseArgs mod_lo = make_1d(511, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
         ElemwiseArgs mod_hi = make_1d(512, DATA_TYPE_INT8, DATA_TYPE_INT8, false);
-        verify_split_invariants(mod_lo, RUNTIME_MODE_AUTO, ElemwiseCore::mod_dual_core_threshold(mod_lo), 1);
-        verify_split_invariants(mod_hi, RUNTIME_MODE_AUTO, ElemwiseCore::mod_dual_core_threshold(mod_hi), 2);
+        verify_split_invariants(mod_lo, RUNTIME_MODE_AUTO, ModImpl::dual_core_threshold(mod_lo), 1);
+        verify_split_invariants(mod_hi, RUNTIME_MODE_AUTO, ModImpl::dual_core_threshold(mod_hi), 2);
     }
 
     // 4. DL_SCALE / DL_RESCALE (IEEE-754 bit construction) & real production round_and_saturate checks
@@ -640,7 +663,7 @@ static void test_auto_thresholds()
         TensorBase o = make_tensor({4, 8}, DATA_TYPE_INT8, 0x30000, -3);
         ElemwiseArgs poisoned;
         std::memset(&poisoned, 0xFF, sizeof(poisoned));
-        assert(ElemwiseCore::fill_default_args(poisoned, &a, &b, &o, false, true));
+        assert(ElemwiseImpl::fill_default_args(poisoned, &a, &b, &o, false, true));
         assert(poisoned.input0_scale == 0.0f);
         assert(poisoned.input1_scale == 0.0f);
         assert(poisoned.output_rescale == 0.0f);
@@ -853,12 +876,11 @@ static void run_c_parity_case(const char *op,
         make_tensor(out_shape, out_dt, reinterpret_cast<uintptr_t>(inplace_in0 ? ref_in0.data() : ref_out.data()), -6);
 
     ElemwiseArgs orig = {};
-    int8_t *lut = nullptr;
-    uint32_t lut_key = 0;
+    Div div_exec;
     if (std::strcmp(op, "Div") == 0) {
-        assert(ElemwiseCore::fill_div_args(orig, &t_in0, &t_in1, &t_out, lut, lut_key));
+        assert(DivImpl::fill_args(div_exec, orig, &t_in0, &t_in1, &t_out));
     } else {
-        assert(ElemwiseCore::fill_default_args(orig, &t_in0, &t_in1, &t_out, false, commutative));
+        assert(ElemwiseImpl::fill_default_args(orig, &t_in0, &t_in1, &t_out, false, commutative));
     }
 
     elemwise_kernel_fn_t fn = pick_c_kernel(op, in_dt, orig.bcast);
@@ -878,9 +900,9 @@ static void run_c_parity_case(const char *op,
 
         ElemwiseArgs dc_args = {};
         if (std::strcmp(op, "Div") == 0) {
-            assert(ElemwiseCore::fill_div_args(dc_args, &d_in0, &d_in1, &d_out, lut, lut_key));
+            assert(DivImpl::fill_args(div_exec, dc_args, &d_in0, &d_in1, &d_out));
         } else {
-            assert(ElemwiseCore::fill_default_args(dc_args, &d_in0, &d_in1, &d_out, false, commutative));
+            assert(ElemwiseImpl::fill_default_args(dc_args, &d_in0, &d_in1, &d_out, false, commutative));
         }
 
         ElemwiseArgs pair[2] = {};
@@ -906,10 +928,6 @@ static void run_c_parity_case(const char *op,
             std::exit(3);
         }
         ++g_checks;
-    }
-
-    if (lut) {
-        heap_caps_free(lut);
     }
 }
 
@@ -991,7 +1009,7 @@ static void test_c_extreme_exponents()
             TensorBase t1 = make_tensor({5}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(in1), c.e1);
             TensorBase to = make_tensor({5}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(out), c.eo);
             ElemwiseArgs args = {};
-            assert(ElemwiseCore::fill_default_args(args, &t0, &t1, &to, false, true));
+            assert(ElemwiseImpl::fill_default_args(args, &t0, &t1, &to, false, true));
             dl_c_s8_mul_n_n(&args);
             for (int i = 0; i < 5; ++i) {
                 assert(out[i] == c.expect[i]);
@@ -1005,26 +1023,22 @@ static void test_c_extreme_exponents()
         int8_t in0[3] = {-10, 0, 10};
         int8_t in1[1] = {2};
         int8_t out[3] = {};
-        int8_t *lut = nullptr;
-        uint32_t lut_key = 0;
+        Div div_exec;
 
         TensorBase t0 = make_tensor({3}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(in0), 0);
         TensorBase t1_neg = make_tensor({1}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(in1), -128);
         TensorBase to = make_tensor({3}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(out), 0);
         ElemwiseArgs args = {};
-        assert(ElemwiseCore::fill_div_args(args, &t0, &t1_neg, &to, lut, lut_key));
+        assert(DivImpl::fill_args(div_exec, args, &t0, &t1_neg, &to));
         dl_c_s8_div_n_1(&args);
         assert(out[0] == -128 && out[1] == 0 && out[2] == 127);
 
         TensorBase t1_pos = make_tensor({1}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(in1), 128);
         args = {};
-        assert(ElemwiseCore::fill_div_args(args, &t0, &t1_pos, &to, lut, lut_key));
+        assert(DivImpl::fill_args(div_exec, args, &t0, &t1_pos, &to));
         dl_c_s8_div_n_1(&args);
         assert(out[0] == 0 && out[1] == 0 && out[2] == 0);
 
-        if (lut) {
-            heap_caps_free(lut);
-        }
         g_checks += 2;
     }
 }
@@ -1046,17 +1060,13 @@ static void test_c_fixed_reference_values()
         TensorBase t1 = make_tensor({6}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(b), e1);
         TensorBase to = make_tensor({6}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(out), eo);
         ElemwiseArgs args = {};
-        int8_t *lut = nullptr;
-        uint32_t lut_key = 0;
+        Div div_exec;
         if (is_div) {
-            assert(ElemwiseCore::fill_div_args(args, &t0, &t1, &to, lut, lut_key));
+            assert(DivImpl::fill_args(div_exec, args, &t0, &t1, &to));
         } else {
-            assert(ElemwiseCore::fill_default_args(args, &t0, &t1, &to, false, commutative));
+            assert(ElemwiseImpl::fill_default_args(args, &t0, &t1, &to, false, commutative));
         }
         fn(&args);
-        if (lut) {
-            heap_caps_free(lut);
-        }
     };
 
     const int8_t a8[6] = {-128, -10, 0, 5, 100, 127};
@@ -1128,7 +1138,7 @@ static void test_c_fixed_reference_values()
         TensorBase t1 = make_tensor({4}, DATA_TYPE_FLOAT, reinterpret_cast<uintptr_t>(fb), 0);
         TensorBase to = make_tensor({4}, DATA_TYPE_FLOAT, reinterpret_cast<uintptr_t>(fout), 0);
         ElemwiseArgs args = {};
-        assert(ElemwiseCore::fill_default_args(args, &t0, &t1, &to, false, true));
+        assert(ElemwiseImpl::fill_default_args(args, &t0, &t1, &to, false, true));
         dl_c_f32_min_n_n(&args);
         assert(fout[0] == -2.5f && fout[1] == -4.0f && std::isnan(fout[2]) && fout[3] == 1.5f);
         dl_c_f32_max_n_n(&args);
@@ -1142,7 +1152,7 @@ static void test_c_fixed_reference_values()
         TensorBase t1 = make_tensor({6}, DATA_TYPE_INT8, reinterpret_cast<uintptr_t>(b8), 0);
         TensorBase to = make_tensor({6}, DATA_TYPE_BOOL, reinterpret_cast<uintptr_t>(cmp_out), 0);
         ElemwiseArgs args = {};
-        assert(ElemwiseCore::fill_default_args(args, &t0, &t1, &to, false, false));
+        assert(ElemwiseImpl::fill_default_args(args, &t0, &t1, &to, false, false));
 
         dl_c_s8_equal_n_n(&args);
         const uint8_t exp_eq[6] = {0, 1, 1, 0, 0, 0};
@@ -1166,7 +1176,7 @@ static void test_c_fixed_reference_values()
         TensorBase t1 = make_tensor({5}, DATA_TYPE_BOOL, reinterpret_cast<uintptr_t>(lb), 0);
         TensorBase to = make_tensor({5}, DATA_TYPE_BOOL, reinterpret_cast<uintptr_t>(lo), 0);
         ElemwiseArgs args = {};
-        assert(ElemwiseCore::fill_default_args(args, &t0, &t1, &to, false, true));
+        assert(ElemwiseImpl::fill_default_args(args, &t0, &t1, &to, false, true));
 
         dl_c_bool_and_n_n(&args);
         const uint8_t exp_and[5] = {0, 0, 0, 1, 0x01};
@@ -1329,7 +1339,7 @@ static void test_psram_and_imbalance_guards()
         TensorBase in1 = make_tensor(s1, dt, a1);
         TensorBase out = make_tensor(broadcast_shape(s0, s1), dt, ao);
         ElemwiseArgs a = {};
-        assert(ElemwiseCore::fill_default_args(a, &in0, &in1, &out, false, true));
+        assert(ElemwiseImpl::fill_default_args(a, &in0, &in1, &out, false, true));
         return a;
     };
 
@@ -1348,68 +1358,56 @@ static void test_psram_and_imbalance_guards()
 #if CONFIG_PIE_V2_BOOST
     // P4: default int & 1D Mul gated in PSRAM; f32, 2D ch-broadcast Mul, and Div/Pow/Mod allowed.
     verify_split_invariants(
-        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_s8_psram), 1);
+        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_s8_psram), 1);
     verify_split_invariants(
-        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_2d_s8_psram), 1);
+        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_2d_s8_psram), 1);
     verify_split_invariants(
-        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_f32_psram), 2);
-    verify_split_invariants(
-        mul_1d_s16_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_s16_psram), 1);
-    verify_split_invariants(
-        mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_2d_ch_s8_psram), 2);
-    verify_split_invariants(
-        mul_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_f32_psram), 2);
+        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_f32_psram), 2);
+    verify_split_invariants(mul_1d_s16_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_s16_psram), 1);
+    verify_split_invariants(mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_2d_ch_s8_psram), 2);
+    verify_split_invariants(mul_1d_f32_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_f32_psram), 2);
 #elif CONFIG_PIE_V1_BOOST
     // S3: all default/Mul (both integer and f32) gated in PSRAM; only Div/Pow/Mod allowed.
     verify_split_invariants(
-        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_s8_psram), 1);
+        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_s8_psram), 1);
     verify_split_invariants(
-        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_2d_s8_psram), 1);
+        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_2d_s8_psram), 1);
     verify_split_invariants(
-        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_f32_psram), 1);
-    verify_split_invariants(
-        mul_1d_s16_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_s16_psram), 1);
-    verify_split_invariants(
-        mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_2d_ch_s8_psram), 1);
-    verify_split_invariants(
-        mul_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_f32_psram), 1);
+        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_f32_psram), 1);
+    verify_split_invariants(mul_1d_s16_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_s16_psram), 1);
+    verify_split_invariants(mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_2d_ch_s8_psram), 1);
+    verify_split_invariants(mul_1d_f32_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_f32_psram), 1);
 #else
     // ESP32 (pure C): compute-bound in PSRAM -> all allowed.
     verify_split_invariants(
-        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_s8_psram), 2);
+        add_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_s8_psram), 2);
     verify_split_invariants(
-        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_2d_s8_psram), 2);
+        add_2d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_2d_s8_psram), 2);
     verify_split_invariants(
-        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(add_1d_f32_psram), 2);
-    verify_split_invariants(
-        mul_1d_s16_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_s16_psram), 2);
-    verify_split_invariants(
-        mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_2d_ch_s8_psram), 2);
-    verify_split_invariants(
-        mul_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(mul_1d_f32_psram), 2);
+        add_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(add_1d_f32_psram), 2);
+    verify_split_invariants(mul_1d_s16_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_s16_psram), 2);
+    verify_split_invariants(mul_2d_ch_s8_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_2d_ch_s8_psram), 2);
+    verify_split_invariants(mul_1d_f32_psram, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(mul_1d_f32_psram), 2);
 #endif
     // Heavy ops allowed in PSRAM on all dual-core targets.
-    verify_split_invariants(
-        div_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::div_dual_core_threshold(div_1d_s8_psram), 2);
-    verify_split_invariants(
-        pow_1d_f32_psram, RUNTIME_MODE_AUTO, ElemwiseCore::pow_dual_core_threshold(pow_1d_f32_psram), 2);
-    verify_split_invariants(
-        mod_1d_s8_psram, RUNTIME_MODE_AUTO, ElemwiseCore::mod_dual_core_threshold(mod_1d_s8_psram), 2);
+    verify_split_invariants(div_1d_s8_psram, RUNTIME_MODE_AUTO, DivImpl::dual_core_threshold(div_1d_s8_psram), 2);
+    verify_split_invariants(pow_1d_f32_psram, RUNTIME_MODE_AUTO, PowImpl::dual_core_threshold(pow_1d_f32_psram), 2);
+    verify_split_invariants(mod_1d_s8_psram, RUNTIME_MODE_AUTO, ModImpl::dual_core_threshold(mod_1d_s8_psram), 2);
 
     // Explicit RUNTIME_MODE_MULTI_CORE ALWAYS overrides the PSRAM gate.
     verify_split_invariants(
-        add_1d_s8_psram, RUNTIME_MODE_MULTI_CORE, ElemwiseCore::default_dual_core_threshold(add_1d_s8_psram), 2);
+        add_1d_s8_psram, RUNTIME_MODE_MULTI_CORE, ElemwiseImpl::default_dual_core_threshold(add_1d_s8_psram), 2);
     verify_split_invariants(
-        mul_1d_s16_psram, RUNTIME_MODE_MULTI_CORE, ElemwiseCore::mul_dual_core_threshold(mul_1d_s16_psram), 2);
+        mul_1d_s16_psram, RUNTIME_MODE_MULTI_CORE, MulImpl::dual_core_threshold(mul_1d_s16_psram), 2);
 
     // 2. SRAM activations + tiny broadcast constant in PSRAM must NOT falsely trigger the PSRAM gate.
     ElemwiseArgs sram_act_psram_ch_const =
         make_args({1, 28, 28, 64}, {1, 1, 1, 64}, DATA_TYPE_INT8, kSram0, kPsram1, kSramO);
     verify_split_invariants(
-        sram_act_psram_ch_const, RUNTIME_MODE_AUTO, ElemwiseCore::mul_dual_core_threshold(sram_act_psram_ch_const), 2);
+        sram_act_psram_ch_const, RUNTIME_MODE_AUTO, MulImpl::dual_core_threshold(sram_act_psram_ch_const), 2);
     ElemwiseArgs sram_act_psram_scalar = make_args({262144}, {1}, DATA_TYPE_INT8, kSram0, kPsram1, kSramO);
     verify_split_invariants(
-        sram_act_psram_scalar, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_act_psram_scalar), 2);
+        sram_act_psram_scalar, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_act_psram_scalar), 2);
 
     // 3. Odd-dimension dim == 3 load-imbalance guard (AUTO gates 33%/67%; MULTI_CORE still splits; 2/4/5 allowed).
     ElemwiseArgs sram_2d_r3 = make_args({3, 65536}, {1, 65536}, DATA_TYPE_INT8, kSram0, kSram1, kSramO);
@@ -1419,16 +1417,16 @@ static void test_psram_and_imbalance_guards()
     ElemwiseArgs sram_3d_d3 = make_args({3, 2, 65536}, {1, 2, 1}, DATA_TYPE_INT8, kSram0, kSram1, kSramO);
     ElemwiseArgs sram_3d_d2 = make_args({2, 2, 65536}, {1, 2, 1}, DATA_TYPE_INT8, kSram0, kSram1, kSramO);
 
-    verify_split_invariants(sram_2d_r3, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_2d_r3), 1);
+    verify_split_invariants(sram_2d_r3, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_2d_r3), 1);
     verify_split_invariants(
-        sram_2d_r3, RUNTIME_MODE_MULTI_CORE, ElemwiseCore::default_dual_core_threshold(sram_2d_r3), 2);
-    verify_split_invariants(sram_2d_r2, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_2d_r2), 2);
-    verify_split_invariants(sram_2d_r4, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_2d_r4), 2);
-    verify_split_invariants(sram_2d_r5, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_2d_r5), 2);
-    verify_split_invariants(sram_3d_d3, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_3d_d3), 1);
+        sram_2d_r3, RUNTIME_MODE_MULTI_CORE, ElemwiseImpl::default_dual_core_threshold(sram_2d_r3), 2);
+    verify_split_invariants(sram_2d_r2, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_2d_r2), 2);
+    verify_split_invariants(sram_2d_r4, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_2d_r4), 2);
+    verify_split_invariants(sram_2d_r5, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_2d_r5), 2);
+    verify_split_invariants(sram_3d_d3, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_3d_d3), 1);
     verify_split_invariants(
-        sram_3d_d3, RUNTIME_MODE_MULTI_CORE, ElemwiseCore::default_dual_core_threshold(sram_3d_d3), 2);
-    verify_split_invariants(sram_3d_d2, RUNTIME_MODE_AUTO, ElemwiseCore::default_dual_core_threshold(sram_3d_d2), 2);
+        sram_3d_d3, RUNTIME_MODE_MULTI_CORE, ElemwiseImpl::default_dual_core_threshold(sram_3d_d3), 2);
+    verify_split_invariants(sram_3d_d2, RUNTIME_MODE_AUTO, ElemwiseImpl::default_dual_core_threshold(sram_3d_d2), 2);
 }
 
 int main()
