@@ -34,8 +34,8 @@
 
 ### XACC (Cross Accumulator) Register
 - 40-bit accumulator for dot-product (sum-of-products) operations
-- `XACC[39:24]`: high 16 bits
-- `XACC[23:0]`: low 24 bits (sign-extended to 32 when read)
+- `XACC[39:32]`: high 8 bits (zero-extended to 32 when read)
+- `XACC[31:0]`: low 32 bits
 
 ### SAR (Shift Amount Register)
 - 6-bit register (`SAR[5:0]`), controls right-shift amount for multiply/accumulate→QR moves
@@ -289,10 +289,10 @@ Move data between different register types and perform reordering.
 | `ESP.MOVX.W.FFT.BIT.WIDTH rs1` | Write AR to FFT_BIT_WIDTH |
 | `ESP.MOVX.R.PERF rd, rs1` | Read PERF counter to AR |
 | `ESP.MOVX.W.PERF rs1` | Write AR to PERF counter |
-| `ESP.MOVX.R.XACC.H rd` | Read XACC[39:24] (high 16 bits) to AR |
-| `ESP.MOVX.R.XACC.L rd` | Read XACC[23:0] (low 24 bits, sign-extended to 32) to AR |
-| `ESP.MOVX.W.XACC.H rs1` | Write AR to XACC[39:24] |
-| `ESP.MOVX.W.XACC.L rs1` | Write AR to XACC[23:0] |
+| `ESP.MOVX.R.XACC.H rd` | Read XACC[39:32] (high 8 bits, zero-extended to 32) to AR |
+| `ESP.MOVX.R.XACC.L rd` | Read XACC[31:0] (low 32 bits) to AR |
+| `ESP.MOVX.W.XACC.H rs1` | Write AR[7:0] to XACC[39:32] |
+| `ESP.MOVX.W.XACC.L rs1` | Write AR to XACC[31:0] |
 
 ### QR Data Movement
 
