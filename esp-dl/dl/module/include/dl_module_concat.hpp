@@ -19,6 +19,33 @@ private:
     int loop_times;
     std::vector<int> copy_nums;
 
+    // Out-of-line leaf helper for copy_num == 1 or 2 so the main forward loop
+    // keeps minimal register pressure and zero stack spills on the copy_memory path.
+    template <typename T>
+    __attribute__((noinline)) static void copy_small_slices(
+        T *dst, const T *src, size_t loop_count, size_t output_step_bytes, size_t copy_bytes)
+    {
+        uint8_t *d = reinterpret_cast<uint8_t *>(dst);
+        if (copy_bytes == sizeof(T)) {
+            for (size_t j = 0; j < loop_count; j++) {
+                *reinterpret_cast<T *>(d) = src[j];
+                if (j + 1 < loop_count) {
+                    d += output_step_bytes;
+                }
+            }
+        } else if (copy_bytes == sizeof(T) * 2) {
+            for (size_t j = 0; j < loop_count; j++) {
+                T *dt = reinterpret_cast<T *>(d);
+                dt[0] = src[0];
+                dt[1] = src[1];
+                if (j + 1 < loop_count) {
+                    d += output_step_bytes;
+                }
+                src += 2;
+            }
+        }
+    }
+
 public:
     /**
      * @brief Construct a new Concat object.
@@ -86,43 +113,32 @@ public:
     void forward_template(ModelContext *context, runtime_mode_t mode)
     {
         TensorBase *output = context->get_tensor(m_outputs_index[0]);
-        T *output_ptr = (T *)output->get_element_ptr();
-        int n_inputs = m_inputs_index.size();
-
-#if CONFIG_IDF_TARGET_ESP32P4
-        const int loop_count = this->loop_times;
-        int output_step = 0;
+        T *output_ptr = static_cast<T *>(output->get_element_ptr());
+        const size_t n_inputs = m_inputs_index.size();
+        const size_t loop_count = static_cast<size_t>(this->loop_times);
+        size_t output_step = 0;
         for (int n : this->copy_nums) {
-            output_step += n;
+            output_step += static_cast<size_t>(n);
         }
         for (size_t i = 0; i < n_inputs; i++) {
             TensorBase *input = context->get_tensor(m_inputs_index[i]);
-            T *input_ptr = (T *)input->get_element_ptr();
+            T *input_ptr = static_cast<T *>(input->get_element_ptr());
             T *dst = output_ptr;
-            const int copy_num = this->copy_nums[i];
-            for (size_t j = 0; j < loop_count; j++) {
-                tool::copy_memory(dst, input_ptr, sizeof(T) * copy_num);
-                if (j + 1 < loop_count)
-                    dst += output_step;
-                input_ptr += copy_num;
+            const size_t copy_num = static_cast<size_t>(this->copy_nums[i]);
+            const size_t copy_bytes = sizeof(T) * copy_num;
+            if (__builtin_expect(copy_bytes <= sizeof(T) * 2, 0)) {
+                copy_small_slices<T>(dst, input_ptr, loop_count, sizeof(T) * output_step, copy_bytes);
+            } else {
+                for (size_t j = 0; j < loop_count; j++) {
+                    tool::copy_memory(dst, input_ptr, copy_bytes);
+                    if (j + 1 < loop_count) {
+                        dst += output_step;
+                    }
+                    input_ptr += copy_num;
+                }
             }
             output_ptr += copy_num;
         }
-#else
-        std::vector<T *> inputs_ptr(n_inputs);
-        for (size_t i = 0; i < n_inputs; i++) {
-            TensorBase *input = context->get_tensor(m_inputs_index[i]);
-            inputs_ptr[i] = (T *)input->get_element_ptr();
-        }
-
-        for (size_t i = 0; i < this->loop_times; i++) {
-            for (size_t j = 0; j < n_inputs; j++) {
-                tool::copy_memory(output_ptr, inputs_ptr[j], sizeof(T) * this->copy_nums[j]);
-                output_ptr += copy_nums[j];
-                inputs_ptr[j] += copy_nums[j];
-            }
-        }
-#endif
     }
 
     /**

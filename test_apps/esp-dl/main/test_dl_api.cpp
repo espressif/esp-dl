@@ -1,5 +1,6 @@
 #include "dl_model_base.hpp"
 #include "dl_model_context.hpp"
+#include "dl_module_concat.hpp"
 #include "dl_module_creator.hpp"
 #include "dl_module_elemwise.hpp"
 #include "dl_module_relu.hpp"
@@ -10,7 +11,9 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 static const char *TAG = "TEST DL MODEL";
@@ -252,6 +255,97 @@ TEST_CASE("Test dl module API: run()", "[api]")
 
     int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
+}
+
+template <typename T>
+static void verify_concat_case(const std::vector<std::vector<int>> &shapes,
+                               int axis,
+                               dtype_t dtype,
+                               quant_type_t quant_type)
+{
+    const size_t n_inputs = shapes.size();
+    const int n_dims = static_cast<int>(shapes[0].size());
+    const int norm_axis = axis < 0 ? axis + n_dims : axis;
+
+    std::vector<std::unique_ptr<TensorBase>> owned_inputs;
+    std::vector<TensorBase *> input_ptrs;
+    owned_inputs.reserve(n_inputs);
+    input_ptrs.reserve(n_inputs);
+
+    for (size_t i = 0; i < n_inputs; ++i) {
+        owned_inputs.emplace_back(new TensorBase(shapes[i], nullptr, 0, dtype));
+        TensorBase *t = owned_inputs.back().get();
+        T *ptr = t->get_element_ptr<T>();
+        for (int idx = 0; idx < t->get_size(); ++idx) {
+            const int v = static_cast<int>((i * 37 + static_cast<size_t>(idx) * 13 + 5) % 199) - 99;
+            if constexpr (std::is_same<T, float>::value) {
+                ptr[idx] = static_cast<float>(v) * 0.25f;
+            } else {
+                ptr[idx] = static_cast<T>(v);
+            }
+        }
+        input_ptrs.push_back(t);
+    }
+
+    std::vector<std::vector<int>> input_shapes = shapes;
+    module::Concat op("concat_test", axis, quant_type);
+    std::vector<std::vector<int>> out_shapes = op.get_output_shape(input_shapes);
+    TEST_ASSERT_EQUAL_INT(1, static_cast<int>(out_shapes.size()));
+
+    TensorBase output(out_shapes[0], nullptr, 0, dtype);
+    memset(output.get_element_ptr(), 0x5A, output.get_bytes());
+    op.run(input_ptrs, {&output}, RUNTIME_MODE_SINGLE_CORE);
+
+    int outer = 1;
+    for (int d = 0; d < norm_axis; ++d) {
+        outer *= shapes[0][d];
+    }
+    int inner = 1;
+    for (int d = norm_axis + 1; d < n_dims; ++d) {
+        inner *= shapes[0][d];
+    }
+
+    std::vector<T> expected;
+    expected.reserve(output.get_size());
+    for (int o = 0; o < outer; ++o) {
+        for (size_t i = 0; i < n_inputs; ++i) {
+            const int slice = shapes[i][norm_axis] * inner;
+            const T *src = owned_inputs[i]->get_element_ptr<T>() + o * slice;
+            expected.insert(expected.end(), src, src + slice);
+        }
+    }
+
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(expected.size()), output.get_size());
+    TEST_ASSERT_EQUAL_INT(0, memcmp(expected.data(), output.get_element_ptr(), output.get_bytes()));
+}
+
+template <typename T>
+static void verify_concat_suite(dtype_t dtype, quant_type_t quant_type)
+{
+    // Small copy_num = 1, 2, 3, 16 along last axis (positive and negative axis).
+    verify_concat_case<T>({{1, 33, 1}, {1, 33, 1}}, 2, dtype, quant_type);
+    verify_concat_case<T>({{1, 33, 2}, {1, 33, 2}}, -1, dtype, quant_type);
+    verify_concat_case<T>({{1, 33, 3}, {1, 33, 3}}, 2, dtype, quant_type);
+    verify_concat_case<T>({{1, 33, 16}, {1, 33, 16}}, 2, dtype, quant_type);
+
+    // Mixed copy_num = 1, 2, 3, 16 in one Concat call (3 and 4 inputs).
+    verify_concat_case<T>({{1, 17, 1}, {1, 17, 2}, {1, 17, 3}}, 2, dtype, quant_type);
+    verify_concat_case<T>({{2, 9, 1}, {2, 9, 2}, {2, 9, 3}, {2, 9, 16}}, -1, dtype, quant_type);
+
+    // Single outer iteration (loop_times == 1) and middle axis with copy_num == 1/2.
+    verify_concat_case<T>({{1, 1, 1}, {1, 2, 1}, {1, 3, 1}}, 1, dtype, quant_type);
+    verify_concat_case<T>({{4, 1, 2}, {4, 1, 2}}, 1, dtype, quant_type);
+
+    // Many inputs (16 inputs) with small copy_num == 1.
+    std::vector<std::vector<int>> many_shapes(16, {1, 8, 1});
+    verify_concat_case<T>(many_shapes, 2, dtype, quant_type);
+}
+
+TEST_CASE("Test dl module API: Concat small copy and multi-input", "[api]")
+{
+    verify_concat_suite<int8_t>(DATA_TYPE_INT8, QUANT_TYPE_SYMM_8BIT);
+    verify_concat_suite<int16_t>(DATA_TYPE_INT16, QUANT_TYPE_SYMM_16BIT);
+    verify_concat_suite<float>(DATA_TYPE_FLOAT, QUANT_TYPE_FLOAT32);
 }
 
 TEST_CASE("Test dl tensor API: partial tile transpose", "[api]")
