@@ -25,6 +25,7 @@ dl_fft2r_fc32_arp4_:
     add sp,sp,-16
 #
     srli t6, a1, 1 // a6 = N2 = N/2
+    beqz t6, .Lfft2r_done
     li   t0, 1     // a7 - ie
 
 .fft2r_l1:
@@ -76,6 +77,7 @@ dl_fft2r_fc32_arp4_:
             srli    t6, t6, 1  // a6 = a6>>1
         BNEZ    t6, .fft2r_l1// Jump if > 0
 
+.Lfft2r_done:
 #
         add sp,sp,16
         li  a0,0
@@ -94,6 +96,7 @@ dl_ifft2r_fc32_arp4_:
     add sp,sp,-16
 #
     srli t6, a1, 1 // a6 = N2 = N/2
+    beqz t6, .Lifft2r_done
     li   t0, 1     // a7 - ie
 
 .ifft2r_l1:
@@ -147,6 +150,7 @@ dl_ifft2r_fc32_arp4_:
             srli    t6, t6, 1  // a6 = a6>>1
         BNEZ    t6, .ifft2r_l1// Jump if > 0
 
+.Lifft2r_done:
 #
         add sp,sp,16
         li  a0,0

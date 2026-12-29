@@ -1606,3 +1606,69 @@ TEST_CASE("26. test s32 fft tables and invalid sizes", "[dl_fft]")
     ESP_LOGI(TAG, "ram size before: %d, end:%d", ram_size_before, ram_size_end);
     TEST_ASSERT_EQUAL(true, ram_size_before == ram_size_end);
 }
+
+TEST_CASE("27. test f32 fft/rfft minimum sizes", "[dl_fft]")
+{
+    FFT::get_instance()->clear();
+    const uint32_t caps = MALLOC_CAP_8BIT;
+    int ram_size_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+
+    // 1-point complex FFT/IFFT: identity; must not OOB-read uninitialized fft_table or underflow loop count.
+    void *poison = heap_caps_aligned_alloc(16, 16, caps);
+    TEST_ASSERT_NOT_NULL(poison);
+    float *pf = (float *)poison;
+    pf[0] = 2.0f;
+    pf[1] = -1.0f;
+    pf[2] = 3.0f;
+    pf[3] = 4.0f;
+    heap_caps_free(poison);
+
+    dl_fft_f32_t *fft1 = dl_fft_f32_init(1, caps);
+    TEST_ASSERT_NOT_NULL(fft1);
+    float c1[6] = {99.0f, 99.0f, 3.0f, 4.0f, 99.0f, 99.0f};
+    TEST_ASSERT_EQUAL(ESP_OK, dl_fft_f32_run(fft1, &c1[2]));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 3.0f, c1[2]);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 4.0f, c1[3]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[0]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[1]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[4]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[5]);
+
+    TEST_ASSERT_EQUAL(ESP_OK, dl_ifft_f32_run(fft1, &c1[2]));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 3.0f, c1[2]);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 4.0f, c1[3]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[0]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[1]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[4]);
+    TEST_ASSERT_EQUAL_FLOAT(99.0f, c1[5]);
+    dl_fft_f32_deinit(fft1);
+
+    // 2-point real RFFT/IRFFT (log2n == 1 -> invokes radix-4 kernel with N = 1):
+    // must match ANSI {x0 + x1, x0 - x1} and preserve guard words on both rev < 3.0 and rev >= 3.0.
+    dl_fft_f32_t *rfft2 = dl_rfft_f32_init(2, caps);
+    TEST_ASSERT_NOT_NULL(rfft2);
+    float r2[6] = {77.0f, 77.0f, 3.0f, 5.0f, 77.0f, 77.0f};
+    TEST_ASSERT_EQUAL(ESP_OK, dl_rfft_f32_run(rfft2, &r2[2]));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 8.0f, r2[2]);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, -2.0f, r2[3]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[0]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[1]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[4]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[5]);
+
+    TEST_ASSERT_EQUAL(ESP_OK, dl_irfft_f32_run(rfft2, &r2[2]));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 3.0f, r2[2]);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 5.0f, r2[3]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[0]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[1]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[4]);
+    TEST_ASSERT_EQUAL_FLOAT(77.0f, r2[5]);
+    dl_rfft_f32_deinit(rfft2);
+
+    // 1-point real RFFT is rejected at init (cpx_points == 0).
+    TEST_ASSERT_NULL(dl_rfft_f32_init(1, caps));
+
+    int ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    ESP_LOGI(TAG, "ram size before: %d, end:%d", ram_size_before, ram_size_end);
+    TEST_ASSERT_EQUAL(true, ram_size_before == ram_size_end);
+}

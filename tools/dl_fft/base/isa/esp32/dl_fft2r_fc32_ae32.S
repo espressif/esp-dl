@@ -68,6 +68,7 @@ dl_fft2r_fc32_ae32_:
 // f7  - im_temp
 
     srli a6, a3, 1 // a6 = N2 = N/2
+    beqz a6, .Lfft2r_done
     movi.n a7, 1   // a7 - ie
 
 .fft2r_l1:
@@ -116,6 +117,7 @@ dl_fft2r_fc32_ae32_:
     bnez    a6, .fft2r_l1 // Jump if > 0
 
 //	movi.n	a2, 0 // return status ESP_OK
+.Lfft2r_done:
 	retw
 
 
@@ -183,6 +185,7 @@ dl_ifft2r_fc32_ae32_:
 // f7  - im_temp
 
     srli a6, a3, 1 // a6 = N2 = N/2
+    beqz a6, .Lifft2r_done
     movi.n a7, 1   // a7 - ie
 
 .ifft2r_l1:
@@ -233,4 +236,5 @@ dl_ifft2r_fc32_ae32_:
     bnez    a6, .ifft2r_l1 // Jump if > 0
 
 //	movi.n	a2, 0 // return status ESP_OK
+.Lifft2r_done:
 	retw

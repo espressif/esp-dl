@@ -34,6 +34,7 @@ dl_fft4r_fc32_arp4_:
 .fft2r_l1:
         li t1, 0    // t1 - j
         srli    a1, a1, 2 // a1 = length = length >> 2;
+        beqz    a1, .Lfft4r_done
 .fft2r_l2:          // loop for j, t1 - j
             slli    t2, a1, 4    // t2 = length << 1 << 3 (8 bytes for one complex sample)
             slli    t3, a1, 3    // t2 = length << 1 << 3 (8 bytes for one complex sample)
@@ -152,6 +153,7 @@ dl_fft4r_fc32_arp4_:
             slli    a3, a3, 2  // wind_step = wind_step << 2;
         BNEZ    t6, .fft2r_l1// Jump if > 0
 
+.Lfft4r_done:
 #
         add     sp,sp,16
         li  a0,0
@@ -180,6 +182,7 @@ dl_ifft4r_fc32_arp4_:
 .ifft2r_l1:
         li t1, 0    // t1 - j
         srli    a1, a1, 2 // a1 = length = length >> 2;
+        beqz    a1, .Lifft4r_done
 .ifft2r_l2:          // loop for j, t1 - j
             slli    t2, a1, 4    // t2 = length << 1 << 3 (8 bytes for one complex sample)
             slli    t3, a1, 3    // t2 = length << 1 << 3 (8 bytes for one complex sample)
@@ -298,6 +301,7 @@ dl_ifft4r_fc32_arp4_:
             slli    a3, a3, 2  // wind_step = wind_step << 2;
         BNEZ    t6, .ifft2r_l1// Jump if > 0
 
+.Lifft4r_done:
 #
         add     sp,sp,16
         li  a0,0
