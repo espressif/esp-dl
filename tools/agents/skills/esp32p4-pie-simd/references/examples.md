@@ -46,10 +46,8 @@
 # Extract QACC result with right shift
 # mac_shift controls the output precision
 .macro esp32p4_s16_128b_vector_shift_result result_q, mac_shift
-    # Set SAR for shift amount
-    esp.movx.w.sar  \mac_shift
-    # Shift QACC_H/L right by SAR, saturate to S16, store to QR
-    esp.srcmb.s16.qacc  \result_q, q0, 0
+    # Shift QACC_H/L right by mac_shift, saturate to S16 (3rd op: 1 = sat), store to QR
+    esp.srcmb.s16.qacc  \result_q, \mac_shift, 1
 .endm
 ```
 
@@ -57,7 +55,7 @@
 ```asm
 # When different output channels need different shift amounts
 .macro esp32p4_s16_128b_vector_per_channel_shift_result result_q, shift_q
-    esp.srcmb.s16.q.qacc  \result_q, \shift_q
+    esp.srcmb.s16.q.qacc  \result_q, \shift_q, 1
 .endm
 ```
 

@@ -2077,3 +2077,144 @@ TEST_CASE("Test dl module API: LayerNorm & RMSNorm Stage-1 outlier unclamped (B-
     int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
 }
+
+TEST_CASE("Test dl module API: LayerNorm/RMSNorm/LpNorm >4095 vector/row HWLP boundary",
+          "[op][norm][layer_normalization][rms_normalization][lp_normalization]")
+{
+    ESP_LOGI(TAG, "Test dl module API: LayerNorm/RMSNorm/LpNorm >4095 vector/row HWLP boundary");
+
+    // Verify ESP32-P4 rev < 3.0 12-bit hardware-loop counter boundary (4096 vectors / rows).
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 128u * 1024u ||
+        heap_caps_get_free_size(MALLOC_CAP_8BIT) < 384u * 1024u) {
+        ESP_LOGW(TAG, "Skipping Norm >4095 HWLP boundary test: insufficient free memory");
+        return;
+    }
+
+    int total_ram_size_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+
+    // 1. LayerNorm & RMSNorm S16: n = 4096 * 8 = 32,768 (t0 = 4096 wraps to 0 on 12-bit HWLP).
+    {
+        constexpr int n = 4096 * 8;
+        const size_t bytes = static_cast<size_t>(n) * sizeof(int16_t);
+        auto *x_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, bytes + 16, MALLOC_CAP_8BIT));
+        auto *w_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_8BIT));
+        auto *b_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_8BIT));
+        auto *ref_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, bytes, MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(x_buf);
+        TEST_ASSERT_NOT_NULL(w_buf);
+        TEST_ASSERT_NOT_NULL(b_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+        TEST_ASSERT_NOT_NULL(ref_buf);
+
+        for (int i = 0; i < n + 1; ++i) {
+            x_buf[i] = static_cast<int16_t>(((i * 37) % 1024) - 512);
+        }
+        for (int i = 0; i < n; ++i) {
+            w_buf[i] = static_cast<int16_t>(1024 + ((i * 13) % 256));
+            b_buf[i] = static_cast<int16_t>(((i * 7) % 64) - 32);
+        }
+
+        TensorBase tw({n}, w_buf, -10, DATA_TYPE_INT16, false);
+        TensorBase tb({n}, b_buf, -10, DATA_TYPE_INT16, false);
+        TensorBase ty({1, n}, y_buf, -8, DATA_TYPE_INT16, false);
+
+        for (int unalign : {0, 1}) {
+            int16_t *xp = x_buf + unalign;
+            TensorBase tx({1, n}, xp, -6, DATA_TYPE_INT16, false);
+
+            std::memset(y_buf, 0x5A, bytes);
+            module::LayerNormalization ln(-1, 1e-5f, "hwlp_ln_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+            ln.run({&tx, &tw, &tb}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            layernorm_quant_ref_row<int16_t>(ref_buf, xp, w_buf, b_buf, n, 1e-5f, -6, -10, -10, -8);
+            TEST_ASSERT_EQUAL_MEMORY(ref_buf, y_buf, bytes);
+
+            std::memset(y_buf, 0x5A, bytes);
+            module::RMSNormalization rms(-1, 1e-5f, "hwlp_rms_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+            rms.run({&tx, &tw}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            rmsnorm_quant_ref_row<int16_t>(ref_buf, xp, w_buf, n, 1e-5f, -6, -10, -8);
+            TEST_ASSERT_EQUAL_MEMORY(ref_buf, y_buf, bytes);
+        }
+
+        // LpNorm S16 InnerReduce (L1 & L2) at n = 4096 * 8 (Pass 1 & Pass 2 t0 = 4096)
+        TensorBase tx_al({1, n}, x_buf, -6, DATA_TYPE_INT16, false);
+        TensorBase ty_lp({1, n}, y_buf, -14, DATA_TYPE_INT16, false);
+        for (int p : {1, 2}) {
+            std::memset(y_buf, 0x5A, bytes);
+            base::LpNormalization lp(-1, p);
+            lp(&tx_al, &ty_lp, RUNTIME_MODE_SINGLE_CORE);
+            verify_lpnorm_ik_exact<int16_t>(x_buf, y_buf, n, 1, p, -14);
+        }
+
+        // LpNorm S16 InnerKeep (L1 & L2) at {4096, 8} (Pass 1 & Pass 2 s0 = 4096)
+        TensorBase tx_ik({4096, 8}, x_buf, -6, DATA_TYPE_INT16, false);
+        TensorBase ty_ik({4096, 8}, y_buf, -14, DATA_TYPE_INT16, false);
+        for (int p : {1, 2}) {
+            std::memset(y_buf, 0x5A, bytes);
+            base::LpNormalization lp(0, p);
+            lp(&tx_ik, &ty_ik, RUNTIME_MODE_SINGLE_CORE);
+            verify_lpnorm_ik_exact<int16_t>(x_buf, y_buf, 4096, 8, p, -14);
+        }
+
+        heap_caps_free(x_buf);
+        heap_caps_free(w_buf);
+        heap_caps_free(b_buf);
+        heap_caps_free(y_buf);
+        heap_caps_free(ref_buf);
+    }
+
+    // 2. RMSNorm & LayerNorm S8: n = 4096 * 16 = 65,536 (t0 = 4096 in Pass 1 & Pass 2).
+    {
+        constexpr int n = 4096 * 16;
+        auto *x_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT));
+        auto *w_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT));
+        auto *b_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT));
+        auto *ref_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n, MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(x_buf);
+        TEST_ASSERT_NOT_NULL(w_buf);
+        TEST_ASSERT_NOT_NULL(b_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+        TEST_ASSERT_NOT_NULL(ref_buf);
+
+        for (int i = 0; i < n; ++i) {
+            x_buf[i] = static_cast<int8_t>(((i * 19) % 100) - 50);
+            w_buf[i] = static_cast<int8_t>(16 + ((i * 7) % 16));
+            b_buf[i] = static_cast<int8_t>(((i * 5) % 10) - 5);
+        }
+
+        TensorBase tx({1, n}, x_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase tw({n}, w_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase tb({n}, b_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase ty({1, n}, y_buf, -3, DATA_TYPE_INT8, false);
+
+        // RMSNorm S8 at n = 4096 * 16 = 65,536 (t0 = 4096 in Pass 1 & Pass 2)
+        std::memset(y_buf, 0x5A, n);
+        module::RMSNormalization rms(-1, 1e-5f, "hwlp_rms_s8", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_8BIT);
+        rms.run({&tx, &tw}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+        rmsnorm_quant_ref_row<int8_t>(ref_buf, x_buf, w_buf, n, 1e-5f, -4, -4, -3);
+        TEST_ASSERT_EQUAL_MEMORY(ref_buf, y_buf, n);
+
+        // LayerNorm S8 quantized path caps inner_dim at 65,535 (kMaxQuantInnerDim); test max valid n = 65,535
+        // (4095 full vectors + 15 tail; LayerNorm S16 above already covers 4096 full vectors > 4095).
+        constexpr int ln_s8_n = 65535;
+        TensorBase tx_ln({1, ln_s8_n}, x_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase tw_ln({ln_s8_n}, w_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase tb_ln({ln_s8_n}, b_buf, -4, DATA_TYPE_INT8, false);
+        TensorBase ty_ln({1, ln_s8_n}, y_buf, -3, DATA_TYPE_INT8, false);
+        std::memset(y_buf, 0x5A, ln_s8_n);
+        module::LayerNormalization ln(-1, 1e-5f, "hwlp_ln_s8", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_8BIT);
+        ln.run({&tx_ln, &tw_ln, &tb_ln}, {&ty_ln}, RUNTIME_MODE_SINGLE_CORE);
+        layernorm_quant_ref_row<int8_t>(ref_buf, x_buf, w_buf, b_buf, ln_s8_n, 1e-5f, -4, -4, -4, -3);
+        TEST_ASSERT_EQUAL_MEMORY(ref_buf, y_buf, ln_s8_n);
+
+        heap_caps_free(x_buf);
+        heap_caps_free(w_buf);
+        heap_caps_free(b_buf);
+        heap_caps_free(y_buf);
+        heap_caps_free(ref_buf);
+    }
+
+    int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
+}

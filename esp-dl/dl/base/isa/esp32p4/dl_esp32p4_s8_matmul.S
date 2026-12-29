@@ -1,4 +1,5 @@
 #include "esp_idf_version.h"
+#include "dl_esp32p4_common.inc"
 
 #if (ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 2))
 #define VLDBC_8_STEP 4 /* xesppie: write bytes*4 */
@@ -68,7 +69,7 @@ dl_esp32p4_s8_matmul_kn:
 
     srli a5, a5, 2             # (K - 1) / 4
     beqz a5, .Ls8_k_tail
-    esp.lp.setup 0, a5, .Ls8_k4_end
+    esp32p4_hwlp_begin 0, a5, .Ls8_k4_chk, .Ls8_k4_end
     esp.vmulas.s8.qacc.ld.xp q2, a0, t4, q0, q1
     esp.vldbc.8.ip q1, a1, VLDBC_8_STEP
     esp.vmulas.s8.qacc.ld.xp q0, a0, t4, q2, q1
@@ -78,15 +79,17 @@ dl_esp32p4_s8_matmul_kn:
     esp.vmulas.s8.qacc.ld.xp q0, a0, t4, q2, q1
 .Ls8_k4_end:
     esp.vldbc.8.ip q1, a1, VLDBC_8_STEP
+    esp32p4_hwlp_end a5, .Ls8_k4_chk
 
 .Ls8_k_tail:
     addi a5, a2, -1
     andi a5, a5, 3
     beqz a5, .Ls8_last
-    esp.lp.setup 0, a5, .Ls8_k1_end
+    esp32p4_hwlp_begin 0, a5, .Ls8_k1_chk, .Ls8_k1_end
     esp.vmulas.s8.qacc.ld.xp q0, a0, t4, q0, q1
 .Ls8_k1_end:
     esp.vldbc.8.ip q1, a1, VLDBC_8_STEP
+    esp32p4_hwlp_end a5, .Ls8_k1_chk
 
 .Ls8_last:
     esp.vmulas.s8.qacc q0, q1

@@ -1,5 +1,7 @@
 #include "dl_elemwise_kernel.hpp"
+#include "dl_module_clip.hpp"
 #include "dl_module_elemwise.hpp"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "unity.h"
 #include <climits>
@@ -2232,4 +2234,250 @@ TEST_CASE("Test dl module API: Elemwise unaligned OOB guard & zero-RMW", "[op][e
 {
     ESP_LOGI(TAG, "Test dl module API: Elemwise unaligned OOB guard & zero-RMW");
     verify_elemwise_oob_and_unaligned_safety();
+}
+
+TEST_CASE("Test dl module API: Elemwise & Clip >4095 vector HWLP boundary", "[op][elemwise]")
+{
+    ESP_LOGI(TAG, "Test dl module API: Elemwise & Clip >4095 vector HWLP boundary");
+
+    // Verify ESP32-P4 rev < 3.0 12-bit hardware-loop counter boundary (4095 / 4096 / 4097 / 2x-unrolled 8193).
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 160u * 1024u ||
+        heap_caps_get_free_size(MALLOC_CAP_8BIT) < 512u * 1024u) {
+        ESP_LOGW(TAG, "Skipping Elemwise & Clip >4095 HWLP boundary test: insufficient free memory");
+        return;
+    }
+
+    int total_ram_size_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+
+    // 1. S16 Mul (n_n aligned, n_n unaligned, n_1 aligned) across 4095/4096/4097 vectors + 2-row broadcast
+    {
+        constexpr int kMaxElems = 4097 * 8 + 5;
+        const size_t alloc_bytes = static_cast<size_t>(kMaxElems + 8) * sizeof(int16_t);
+        auto *a_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, alloc_bytes, MALLOC_CAP_8BIT));
+        auto *b_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, alloc_bytes, MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, alloc_bytes, MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(a_buf);
+        TEST_ASSERT_NOT_NULL(b_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+
+        for (int i = 0; i < kMaxElems + 8; ++i) {
+            a_buf[i] = static_cast<int16_t>(((i * 31) % 4096) - 2048);
+            b_buf[i] = static_cast<int16_t>(((i * 19) % 2048) - 1024);
+        }
+
+        module::Mul mul_s16("hwlp_mul_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+        constexpr int kInExp = -8;
+        constexpr int kOutExp = -10;
+        constexpr int kMulShift = kOutExp - 2 * kInExp; // 6
+
+        for (int vecs : {4095, 4096, 4097}) {
+            const int n = vecs * 8;
+            // 1a. Aligned n_n
+            std::memset(y_buf, 0x5A, static_cast<size_t>(n) * sizeof(int16_t));
+            TensorBase ta({1, n}, a_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tb({1, n}, b_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty({1, n}, y_buf, kOutExp, DATA_TYPE_INT16, false);
+            mul_s16.run({&ta, &tb}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n; ++i) {
+                TEST_ASSERT_EQUAL_INT16(elemwise_ref_mul<int16_t>(a_buf[i], b_buf[i], kMulShift), y_buf[i]);
+            }
+
+            // 1b. Aligned n_1
+            std::memset(y_buf, 0x5A, static_cast<size_t>(n) * sizeof(int16_t));
+            TensorBase tb1({1, 1}, b_buf, kInExp, DATA_TYPE_INT16, false);
+            mul_s16.run({&ta, &tb1}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n; ++i) {
+                TEST_ASSERT_EQUAL_INT16(elemwise_ref_mul<int16_t>(a_buf[i], b_buf[0], kMulShift), y_buf[i]);
+            }
+        }
+
+        // 1c. Unaligned n_n (4097 * 8 + 3 elements -> loop count = 4096, +1-element offset)
+        {
+            constexpr int n_un = 4097 * 8 + 3;
+            std::memset(y_buf + 1, 0x5A, static_cast<size_t>(n_un) * sizeof(int16_t));
+            TensorBase ta({1, n_un}, a_buf + 1, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tb({1, n_un}, b_buf + 1, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty({1, n_un}, y_buf + 1, kOutExp, DATA_TYPE_INT16, false);
+            mul_s16.run({&ta, &tb}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_un; ++i) {
+                TEST_ASSERT_EQUAL_INT16(elemwise_ref_mul<int16_t>(a_buf[1 + i], b_buf[1 + i], kMulShift), y_buf[1 + i]);
+            }
+        }
+
+        // 1d. 2-row broadcast {2, 4097 * 8} with {1, 4097 * 8} -> s16 Mul n_n per-row loop count = 4096
+        {
+            constexpr int cols = 4097 * 8;
+            const size_t row2_bytes = static_cast<size_t>(2 * cols) * sizeof(int16_t);
+            auto *a2_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, row2_bytes, MALLOC_CAP_8BIT));
+            auto *y2_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, row2_bytes, MALLOC_CAP_8BIT));
+            TEST_ASSERT_NOT_NULL(a2_buf);
+            TEST_ASSERT_NOT_NULL(y2_buf);
+            for (int i = 0; i < 2 * cols; ++i) {
+                a2_buf[i] = static_cast<int16_t>(((i * 29) % 4096) - 2048);
+            }
+            std::memset(y2_buf, 0x5A, row2_bytes);
+            TensorBase ta2({2, cols}, a2_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tb1r({1, cols}, b_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty2({2, cols}, y2_buf, kOutExp, DATA_TYPE_INT16, false);
+            mul_s16.run({&ta2, &tb1r}, {&ty2}, RUNTIME_MODE_SINGLE_CORE);
+            for (int r = 0; r < 2; ++r) {
+                for (int c = 0; c < cols; ++c) {
+                    const int idx = r * cols + c;
+                    TEST_ASSERT_EQUAL_INT16(elemwise_ref_mul<int16_t>(a2_buf[idx], b_buf[c], kMulShift), y2_buf[idx]);
+                }
+            }
+            heap_caps_free(a2_buf);
+            heap_caps_free(y2_buf);
+        }
+
+        // 1e. S16 Equal (s16_cmp_aligned 1-row & 2-row broadcast, and unaligned) at loop count = 4096 -> exercises
+        // esp32p4_hwlp_begin_ro on a4
+        {
+            constexpr int n = 4096 * 8;
+            auto *cmp_out = reinterpret_cast<uint8_t *>(y_buf);
+            module::Equal eq_s16("hwlp_eq_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+
+            std::memset(cmp_out, 0x5A, static_cast<size_t>(n));
+            TensorBase ta({1, n}, a_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tb({1, n}, b_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty({1, n}, cmp_out, 0, DATA_TYPE_BOOL, false);
+            eq_s16.run({&ta, &tb}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n; ++i) {
+                TEST_ASSERT_EQUAL_UINT8(a_buf[i] == b_buf[i] ? 1 : 0, cmp_out[i]);
+            }
+
+            // 2-row broadcast {2, 4096 * 8} with {1, 4096 * 8} -> verifies multi-row a4 preservation in
+            // esp32p4_hwlp_begin_ro
+            {
+                const size_t row2_in_bytes = static_cast<size_t>(2 * n) * sizeof(int16_t);
+                auto *a2_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, row2_in_bytes, MALLOC_CAP_8BIT));
+                TEST_ASSERT_NOT_NULL(a2_buf);
+                for (int i = 0; i < 2 * n; ++i) {
+                    a2_buf[i] = (i % 7 == 0) ? b_buf[i % n] : static_cast<int16_t>(((i * 37) % 4096) - 2048);
+                }
+                std::memset(cmp_out, 0x5A, static_cast<size_t>(2 * n));
+                TensorBase ta2({2, n}, a2_buf, kInExp, DATA_TYPE_INT16, false);
+                TensorBase tb1r({1, n}, b_buf, kInExp, DATA_TYPE_INT16, false);
+                TensorBase ty2({2, n}, cmp_out, 0, DATA_TYPE_BOOL, false);
+                eq_s16.run({&ta2, &tb1r}, {&ty2}, RUNTIME_MODE_SINGLE_CORE);
+                for (int r = 0; r < 2; ++r) {
+                    for (int c = 0; c < n; ++c) {
+                        const int idx = r * n + c;
+                        TEST_ASSERT_EQUAL_UINT8(a2_buf[idx] == b_buf[c] ? 1 : 0, cmp_out[idx]);
+                    }
+                }
+                heap_caps_free(a2_buf);
+            }
+
+            constexpr int n_un = 4097 * 8 + 3; // loop count = 4096
+            std::memset(cmp_out + 1, 0x5A, static_cast<size_t>(n_un));
+            TensorBase ta_u({1, n_un}, a_buf + 1, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tb_u({1, n_un}, b_buf + 1, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty_u({1, n_un}, cmp_out + 1, 0, DATA_TYPE_BOOL, false);
+            eq_s16.run({&ta_u, &tb_u}, {&ty_u}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_un; ++i) {
+                TEST_ASSERT_EQUAL_UINT8(a_buf[1 + i] == b_buf[1 + i] ? 1 : 0, cmp_out[1 + i]);
+            }
+        }
+
+        // 1f. S16 Clip at 4096 vectors (dl_pie_s16_clip)
+        {
+            constexpr int n = 4096 * 8;
+            int16_t min_v = -300;
+            int16_t max_v = 400;
+            std::memset(y_buf, 0x5A, static_cast<size_t>(n) * sizeof(int16_t));
+            TensorBase tx({1, n}, a_buf, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tmin({1}, &min_v, kInExp, DATA_TYPE_INT16, false);
+            TensorBase tmax({1}, &max_v, kInExp, DATA_TYPE_INT16, false);
+            TensorBase ty({1, n}, y_buf, kInExp, DATA_TYPE_INT16, false);
+            module::Clip clip_s16("hwlp_clip_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+            clip_s16.run({&tx, &tmin, &tmax}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n; ++i) {
+                int16_t exp = std::max(min_v, std::min(max_v, a_buf[i]));
+                TEST_ASSERT_EQUAL_INT16(exp, y_buf[i]);
+            }
+        }
+
+        heap_caps_free(a_buf);
+        heap_caps_free(b_buf);
+        heap_caps_free(y_buf);
+    }
+
+    // 2. S8 Add (2x-unrolled n_n at 8193 vectors -> a5 = 4096, n_1 at 4097 vectors, unaligned) & S8 Clip
+    {
+        constexpr int n_2x = 8193 * 16; // 131,088 B; (a4 - 1) >> 1 = 4096
+        auto *a_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n_2x + 16, MALLOC_CAP_8BIT));
+        auto *b_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n_2x + 16, MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int8_t *>(heap_caps_aligned_alloc(16, n_2x + 16, MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(a_buf);
+        TEST_ASSERT_NOT_NULL(b_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+
+        for (int i = 0; i < n_2x + 16; ++i) {
+            a_buf[i] = static_cast<int8_t>(((i * 17) % 100) - 50);
+            b_buf[i] = static_cast<int8_t>(((i * 23) % 100) - 50);
+        }
+
+        module::Add add_s8("hwlp_add_s8", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_8BIT);
+
+        // 2a. Aligned 2x-unrolled n_n (8193 vectors -> a5 = 4096)
+        std::memset(y_buf, 0x5A, n_2x);
+        {
+            TensorBase ta({1, n_2x}, a_buf, -4, DATA_TYPE_INT8, false);
+            TensorBase tb({1, n_2x}, b_buf, -4, DATA_TYPE_INT8, false);
+            TensorBase ty({1, n_2x}, y_buf, -4, DATA_TYPE_INT8, false);
+            add_s8.run({&ta, &tb}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_2x; ++i) {
+                TEST_ASSERT_EQUAL_INT8(elemwise_sat_add<int8_t>(a_buf[i], b_buf[i]), y_buf[i]);
+            }
+        }
+
+        // 2b. Aligned n_1 (4097 vectors -> a5 = 4096) & unaligned n_n (4097*16 + 5 -> loop count = 4096)
+        {
+            constexpr int n_n1 = 4097 * 16;
+            std::memset(y_buf, 0x5A, n_n1);
+            TensorBase ta({1, n_n1}, a_buf, -4, DATA_TYPE_INT8, false);
+            TensorBase tb1({1, 1}, b_buf, -4, DATA_TYPE_INT8, false);
+            TensorBase ty({1, n_n1}, y_buf, -4, DATA_TYPE_INT8, false);
+            add_s8.run({&ta, &tb1}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_n1; ++i) {
+                TEST_ASSERT_EQUAL_INT8(elemwise_sat_add<int8_t>(a_buf[i], b_buf[0]), y_buf[i]);
+            }
+
+            constexpr int n_un = 4097 * 16 + 5;
+            std::memset(y_buf + 3, 0x5A, n_un);
+            TensorBase ta_u({1, n_un}, a_buf + 1, -4, DATA_TYPE_INT8, false);
+            TensorBase tb_u({1, n_un}, b_buf + 2, -4, DATA_TYPE_INT8, false);
+            TensorBase ty_u({1, n_un}, y_buf + 3, -4, DATA_TYPE_INT8, false);
+            add_s8.run({&ta_u, &tb_u}, {&ty_u}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_un; ++i) {
+                TEST_ASSERT_EQUAL_INT8(elemwise_sat_add<int8_t>(a_buf[1 + i], b_buf[2 + i]), y_buf[3 + i]);
+            }
+        }
+
+        // 2c. S8 Clip at 4096 vectors (dl_pie_s8_clip)
+        {
+            constexpr int n_clip = 4096 * 16;
+            int8_t min_v = -20;
+            int8_t max_v = 25;
+            std::memset(y_buf, 0x5A, n_clip);
+            TensorBase tx({1, n_clip}, a_buf, -4, DATA_TYPE_INT8, false);
+            TensorBase tmin({1}, &min_v, -4, DATA_TYPE_INT8, false);
+            TensorBase tmax({1}, &max_v, -4, DATA_TYPE_INT8, false);
+            TensorBase ty({1, n_clip}, y_buf, -4, DATA_TYPE_INT8, false);
+            module::Clip clip_s8("hwlp_clip_s8", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_8BIT);
+            clip_s8.run({&tx, &tmin, &tmax}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+            for (int i = 0; i < n_clip; ++i) {
+                int8_t exp = std::max(min_v, std::min(max_v, a_buf[i]));
+                TEST_ASSERT_EQUAL_INT8(exp, y_buf[i]);
+            }
+        }
+
+        heap_caps_free(a_buf);
+        heap_caps_free(b_buf);
+        heap_caps_free(y_buf);
+    }
+
+    int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
 }

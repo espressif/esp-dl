@@ -1,4 +1,5 @@
 #include "dl_esp32p4_s8.S"
+#include "dl_esp32p4_common.inc"
 
 ############################################################################################################################################################
 ####
@@ -124,12 +125,13 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias:
     beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_bias_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_dw33_b, 1f
         esp.zero.qacc
         esp32p4_s8_conv2d_128b_vector_bias  t6
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_shift_result  q3, t5
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_dw33_b
 
     esp32p4_s8_depthwise_conv2d_33c1_bias_loop_last:
         esp.zero.qacc
@@ -183,13 +185,14 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_bias_relu:
     beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_bias_relu_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_dw33_br, 1f
         esp.zero.qacc
         esp32p4_s8_conv2d_128b_vector_bias  t6
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_shift_result  q3, t5
         esp32p4_s8_128b_vector_relu  q3, s0, s1
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_dw33_br
 
     esp32p4_s8_depthwise_conv2d_33c1_bias_relu_loop_last:
         esp.zero.qacc
@@ -243,11 +246,12 @@ dl_esp32p4_s8_depthwise_conv2d_33c1:
     beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_dw33, 1f
         esp.zero.qacc
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_shift_result  q3, t5
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_dw33
 
     esp32p4_s8_depthwise_conv2d_33c1_loop_last:
         esp.zero.qacc
@@ -299,12 +303,13 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_relu:
     beqz  t4, esp32p4_s8_depthwise_conv2d_33c1_relu_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_dw33_r, 1f
         esp.zero.qacc
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_shift_result  q3, t5
         esp32p4_s8_128b_vector_relu  q3, s0, s1
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_dw33_r
 
     esp32p4_s8_depthwise_conv2d_33c1_relu_loop_last:
         esp.zero.qacc
@@ -331,12 +336,13 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_relu:
 .macro esp32p4_s8_depthwise_conv2d_1ws1 input_v0, input_v1, input_v2, filter_v0, filter_v1, filter_v2, input_ptr, filter_ptr, dilation_x_offset, dilation_y_offset, tmp_value, filter_w, filter_w_rs1_1, filter_y_offset
     beqz  \filter_w_rs1_1, 1f
     # lp.setup  0, \filter_w_rs1_1, 0f
-    esp.lp.setup  0, \filter_w_rs1_1, 0f
+    esp32p4_hwlp_begin_ro 0, \filter_w_rs1_1, \tmp_value, .Llp_1ws1\@, 0f
         esp.vmulas.s8.qacc.ld.ip  \filter_v1, \filter_ptr, 16, \input_v0, \filter_v0
         esp.vld.128.xp            \input_v0,  \input_ptr,  \dilation_x_offset
 
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v1, \filter_v1
     0:  esp.vld.128.xp            \input_v1,  \input_ptr,  \dilation_x_offset
+    esp32p4_hwlp_end \tmp_value, .Llp_1ws1\@
 
     1:
     andi  \tmp_value, \filter_w, 0xFFFFFFFE
@@ -367,12 +373,13 @@ dl_esp32p4_s8_depthwise_conv2d_33c1_relu:
 .macro esp32p4_s8_depthwise_conv2d_1ws1_last input_v0, input_v1, filter_v0, filter_v1, input_ptr, filter_ptr, dilation_x_offset, dilation_y_offset, tmp_value, filter_w, filter_w_rs1_1, next_hws1, filter_y_offset
     beqz  \filter_w_rs1_1, 5f
     # lp.setup  0, \filter_w_rs1_1, 4f
-    esp.lp.setup  0, \filter_w_rs1_1, 4f
+    esp32p4_hwlp_begin_ro 0, \filter_w_rs1_1, \tmp_value, .Llp_1ws1_last\@, 4f
         esp.vmulas.s8.qacc.ld.ip  \filter_v1, \filter_ptr, 16, \input_v0, \filter_v0
         esp.vld.128.xp            \input_v0,  \input_ptr,  \dilation_x_offset
 
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v1, \filter_v1
     4:  esp.vld.128.xp            \input_v1,  \input_ptr,  \dilation_x_offset
+    esp32p4_hwlp_end \tmp_value, .Llp_1ws1_last\@
 
     5:
     andi  \tmp_value, \filter_w, 0xFFFFFFFE
@@ -768,13 +775,14 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias:
     beqz  t4, esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_pc_dw33_b, 1f
         esp.zero.qacc
         esp.vld.128.ip  q6, t5, 16
         esp32p4_s8_conv2d_128b_vector_bias  t6
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_pc_dw33_b
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_loop_last:
         esp.zero.qacc
@@ -829,7 +837,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu:
     beqz  t4, esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_pc_dw33_br, 1f
         esp.zero.qacc
         esp.vld.128.ip  q6, t5, 16
         esp32p4_s8_conv2d_128b_vector_bias  t6
@@ -837,6 +845,7 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu:
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
         esp32p4_s8_128b_vector_relu  q3, s0, s1
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_pc_dw33_br
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_bias_relu_loop_last:
         esp.zero.qacc
@@ -889,12 +898,13 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1:
     beqz  t4, esp32p4_s8_depthwise_conv2d_per_channel_33c1_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_pc_dw33, 1f
         esp.zero.qacc
         esp.vld.128.ip  q6, t5, 16
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_pc_dw33
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_loop_last:
         esp.zero.qacc
@@ -947,13 +957,14 @@ dl_esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu:
     beqz  t4, esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu_loop_last
 
     # lp.setup  0, t4, 1f
-    esp.lp.setup  0, t4, 1f
+    esp32p4_hwlp_begin 0, t4, .Llp_pc_dw33_r, 1f
         esp.zero.qacc
         esp.vld.128.ip  q6, t5, 16
         esp32p4_s8_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, a1, a3, a4, a5, t3
         esp32p4_s8_128b_vector_per_channel_shift_result  q3, q6
         esp32p4_s8_128b_vector_relu  q3, s0, s1
     1:  esp.vst.128.ip  q3, a0, 16
+    esp32p4_hwlp_end t4, .Llp_pc_dw33_r
 
     esp32p4_s8_depthwise_conv2d_per_channel_33c1_relu_loop_last:
         esp.zero.qacc

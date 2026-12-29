@@ -38,8 +38,8 @@
 - `XACC[23:0]`: low 24 bits (sign-extended to 32 when read)
 
 ### SAR (Shift Amount Register)
-- 6-bit register (`SAR[5:0]`), controls right-shift amount for multiply/accumulate→QR moves
-- Used by VMUL, CMUL, MOV.*.QACC, SRCMB instructions
+- 6-bit register (`SAR[5:0]`), controls shift amount for multiply-shift and vector shift instructions
+- Used by VMUL, CMUL, VSL/VSR, and FFT.AMS instructions (`SRCMB` takes its shift amount from `rs1` or `qy`, not `SAR`)
 
 ### SAR_BYTE Register
 - Byte-level shift amount for spliced shift instructions (SRC.Q etc.)
@@ -599,14 +599,14 @@ One operand is a vector (`qx`), the other is a **scalar element** selected from 
 
 | Instruction | Description |
 |-------------|-------------|
-| `ESP.SRCMB.S8.QACC qx, imm` | Shift QACC_H/L right by `imm` per 32-bit segment, saturate to S8, move to qx |
-| `ESP.SRCMB.S16.QACC qx, imm` | Shift QACC_H/L right by `imm` per 64-bit segment, saturate to S16, move to qx |
-| `ESP.SRCMB.U8.QACC qx, imm` | Shift QACC_H/L right by `imm` per 32-bit segment, saturate to U8, move to qx |
-| `ESP.SRCMB.U16.QACC qx, imm` | Shift QACC_H/L right by `imm` per 64-bit segment, saturate to U16, move to qx |
-| `ESP.SRCMB.S8.Q.QACC qx, qy` | Same as SRCMB.S8.QACC but shift amount from QR |
-| `ESP.SRCMB.S16.Q.QACC qx, qy` | Same as SRCMB.S16.QACC but shift amount from QR |
-| `ESP.SRCMB.U8.Q.QACC qx, qy` | Same as SRCMB.U8.QACC but shift amount from QR |
-| `ESP.SRCMB.U16.Q.QACC qx, qy` | Same as SRCMB.U16.QACC but shift amount from QR |
+| `ESP.SRCMB.S8.QACC qx, rs1, sat` | Shift QACC_H/L right by `rs1` per 32-bit segment, `sat` (`1`=saturate, `0`=truncate) to S8, move to qx (3rd op required on `xesppie`/`xespv2p1`) |
+| `ESP.SRCMB.S16.QACC qx, rs1, sat` | Shift QACC_H/L right by `rs1` per 64-bit segment, `sat` (`1`=saturate, `0`=truncate) to S16, move to qx (3rd op required on `xesppie`/`xespv2p1`) |
+| `ESP.SRCMB.U8.QACC qx, rs1, sat` | Shift QACC_H/L right by `rs1` per 32-bit segment, `sat` (`1`=saturate, `0`=truncate) to U8, move to qx (3rd op required on `xesppie`/`xespv2p1`) |
+| `ESP.SRCMB.U16.QACC qx, rs1, sat` | Shift QACC_H/L right by `rs1` per 64-bit segment, `sat` (`1`=saturate, `0`=truncate) to U16, move to qx (3rd op required on `xesppie`/`xespv2p1`) |
+| `ESP.SRCMB.S8.Q.QACC qx, qy, sat` | Same as SRCMB.S8.QACC (`sat`: `1`=saturate, `0`=truncate; 3rd op required on `xesppie`/`xespv2p1`) with per-lane shift amount from `qy` |
+| `ESP.SRCMB.S16.Q.QACC qx, qy, sat` | Same as SRCMB.S16.QACC (`sat`: `1`=saturate, `0`=truncate; 3rd op required on `xesppie`/`xespv2p1`) with per-lane shift amount from `qy` |
+| `ESP.SRCMB.U8.Q.QACC qx, qy, sat` | Same as SRCMB.U8.QACC (`sat`: `1`=saturate, `0`=truncate; 3rd op required on `xesppie`/`xespv2p1`) with per-lane shift amount from `qy` |
+| `ESP.SRCMB.U16.Q.QACC qx, qy, sat` | Same as SRCMB.U16.QACC (`sat`: `1`=saturate, `0`=truncate; 3rd op required on `xesppie`/`xespv2p1`) with per-lane shift amount from `qy` |
 | `ESP.SRS.S.XACC rd, rs1` | Arithmetic right shift XACC by `rs1[5:0]`; write 40-bit result back to XACC, and write result saturated to 32-bit signed: `min(max(XACC>>rs1, -2^31), 2^31-1)` into `rd` |
 | `ESP.SRS.U.XACC rd, rs1` | Unsigned counterpart: right shift XACC by `rs1[5:0]`, write 40-bit result back to XACC, write result saturated to 32-bit unsigned into `rd` |
 
@@ -802,20 +802,21 @@ All operate on full 128-bit QR registers.
 
 | Instruction | Description |
 |-------------|-------------|
-| `ESP.VSL.32 qz, qx` | 4 × 32-bit shift left by SAR |
+| `ESP.VSL.32 qz, qx` | 4 × 32-bit shift left by SAR. Wraps/truncates on rev `< 3.0` (`xesppie`/`xespv2p1`), but assembles as saturating `ESP.VSL.U32` (unsigned clamp to `0xffffffff`) on rev `>= 3.0` (`xespv`/`xespv2p2`). |
+| `ESP.VSL.U32 qz, qx[, trunc]` | (`xespv`/`xespv2p2` only) 4 × 32-bit shift left by SAR; saturates unsigned by default, pass `, trunc` for wraparound (`ESP.VSL.32 ..., trunc` is rejected by `as`). |
 
 ### Vector Shift by Register (per-element signed shift amount)
 
-The shift amount is **not** an immediate — it comes from a Q register (`qw`), with one signed field per element aligned to that element's lane. If an element's shift field is negative, that element is shifted right by its absolute value; otherwise it is shifted left. Bits shifted out are discarded, and vacated bits are zero-filled.
+The shift amount is **not** an immediate — it comes from a Q register (`qw`), with one signed field per element aligned to that element's lane. For `ESP.VSLD.*`, a negative shift field shifts right and a positive field shifts left (for `ESP.VSRD.*`, the sign convention is reversed: positive shifts right and negative shifts left). Vacated bits are zero-filled on left shift. On rev `< 3.0` (`xesppie`/`xespv2p1`), bits shifted out on left shift are discarded (wraparound); on rev `>= 3.0` (`xespv`/`xespv2p2`), left-shift overflow **signed-saturates** to `[INT_MIN, INT_MAX]` by default unless `, trunc` is passed (e.g., `ESP.VSLD.16 qu, qy, qw, trunc` or `ESP.VSRD.16 qu, qy, qw, trunc`).
 
 | Instruction | Description |
 |-------------|-------------|
-| `ESP.VSLD.8 qu, qy, qw` | 16 × 8-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift) |
-| `ESP.VSLD.16 qu, qy, qw` | 8 × 16-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift) |
-| `ESP.VSLD.32 qu, qy, qw` | 4 × 32-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift) |
-| `ESP.VSRD.8 qu, qy, qw` | 16 × 8-bit vector shift; per-lane signed amount from `qw` |
-| `ESP.VSRD.16 qu, qy, qw` | 8 × 16-bit vector shift; per-lane signed amount from `qw` |
-| `ESP.VSRD.32 qu, qy, qw` | 4 × 32-bit vector shift; per-lane signed amount from `qw` |
+| `ESP.VSLD.8 qu, qy, qw[, trunc]` | 16 × 8-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
+| `ESP.VSLD.16 qu, qy, qw[, trunc]` | 8 × 16-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
+| `ESP.VSLD.32 qu, qy, qw[, trunc]` | 4 × 32-bit vector shift; per-lane signed amount from `qw` (negative ⇒ right shift, else left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
+| `ESP.VSRD.8 qu, qy, qw[, trunc]` | 16 × 8-bit vector shift; per-lane signed amount from `qw` (positive ⇒ right shift, negative ⇒ left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
+| `ESP.VSRD.16 qu, qy, qw[, trunc]` | 8 × 16-bit vector shift; per-lane signed amount from `qw` (positive ⇒ right shift, negative ⇒ left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
+| `ESP.VSRD.32 qu, qy, qw[, trunc]` | 4 × 32-bit vector shift; per-lane signed amount from `qw` (positive ⇒ right shift, negative ⇒ left shift; `, trunc` for wraparound on `xespv`/`xespv2p2`) |
 
 Operation for `ESP.VSLD.16 qu, qy, qw` (8 lanes of 16 bits; each lane's shift amount is the low 5 bits of the corresponding 16-bit segment of `qw`, treated as signed):
 

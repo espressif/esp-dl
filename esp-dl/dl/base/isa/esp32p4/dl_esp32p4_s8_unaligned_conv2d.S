@@ -31,7 +31,7 @@
 
     beqz  \c_div_x_1, 19f
     # lp.setup  0, \c_div_x_1, 18f
-    esp.lp.setup  0, \c_div_x_1, 18f
+    esp32p4_hwlp_begin_ro 0, \c_div_x_1, \tmp, .Llp_u11c16\@, 18f
         esp.src.q.qup  \input_v0, \input_front_aligned, \input_back_aligned
         esp.ld.128.usar.ip  \input_back_aligned, \input_ptr, 16
 
@@ -51,6 +51,7 @@
         esp.vsmulas.s8.qacc.ld.incp \filter_v1, \filter_ptr, \filter_v1, \input_v0, 13
         esp.vsmulas.s8.qacc.ld.incp \filter_v0, \filter_ptr, \filter_v0, \input_v0, 14
     18: esp.vsmulas.s8.qacc.ld.incp \filter_v1, \filter_ptr, \filter_v1, \input_v0, 15
+    esp32p4_hwlp_end \tmp, .Llp_u11c16\@
 
     19:
     esp.src.q.qup \input_v0, \input_front_aligned, \input_back_aligned

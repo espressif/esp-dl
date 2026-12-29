@@ -190,25 +190,28 @@
     mv   a2, a6
     .ifc \op_ld_macro, none
         .ifc \bcast, n_n
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a1, 16
             esp.vld.128.ip q5, a2, 16
             \op_macro q0, q5
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
         .ifc \bcast, n_1
         esp.vldbc.8.ip q3, a2, 0
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a1, 16
             \op_macro q0, q3
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
         .ifc \bcast, 1_n
         esp.vldbc.8.ip q3, a1, 0
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a2, 16
             \op_macro q3, q0
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
     .else
         .ifc \bcast, n_n
@@ -216,10 +219,11 @@
             esp.vld.128.ip q0, a1, 16
             addi a5, a4, -1
             beqz a5, .Lnn_last\@
-            esp.lp.setup 0, a5, .Llp\@
+            esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
                 esp.vld.128.ip q5, a2, 16
                 \op_ld_macro q0, a1, q0, q5
 .Llp\@:         esp.vst.128.ip q2, a0, 16
+            esp32p4_hwlp_end a5, .Lchk\@
 .Lnn_last\@:
             esp.vld.128.ip q5, a2, 16
             \op_macro q0, q5
@@ -230,13 +234,14 @@
             addi a5, a4, -1
             srli a5, a5, 1
             beqz a5, .Lnn_tail\@
-            esp.lp.setup 0, a5, .Llp\@
+            esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
                 \op_ld_macro q1, a1, q0, q5
                 esp.vld.128.ip q6, a2, 16
                 esp.vst.128.ip q2, a0, 16
                 \op_ld_macro q0, a1, q1, q6
                 esp.vld.128.ip q5, a2, 16
 .Llp\@:         esp.vst.128.ip q2, a0, 16
+            esp32p4_hwlp_end a5, .Lchk\@
 .Lnn_tail\@:
             andi a5, a4, 1
             bnez a5, .Lnn_last\@
@@ -253,9 +258,10 @@
         esp.vld.128.ip q0, a1, 16
         addi a5, a4, -1
         beqz a5, .Ln1_last\@
-        esp.lp.setup 0, a5, .Llp\@
+        esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
             \op_ld_macro q0, a1, q0, q3
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
 .Ln1_last\@:
         \op_macro q0, q3
         esp.vst.128.ip q2, a0, 16
@@ -265,9 +271,10 @@
         esp.vld.128.ip q0, a2, 16
         addi a5, a4, -1
         beqz a5, .L1n_last\@
-        esp.lp.setup 0, a5, .Llp\@
+        esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
             \op_ld_macro q0, a2, q3, q0
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
 .L1n_last\@:
         \op_macro q3, q0
         esp.vst.128.ip q2, a0, 16
@@ -456,9 +463,10 @@ dl_esp32p4_elemwise_store_exact:
     andi a5, a0, 15
     bnez a5, .Lunal\@
     beqz a4, .Lal_tail\@
-    esp.lp.setup 0, a4, .Lal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lal_chk\@, .Lal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
 .Lal_lp\@: esp.vst.128.ip q2, a0, 16
+    esp32p4_hwlp_end a4, .Lal_chk\@
 .Lal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     esp.orq q7, q2, q2
@@ -497,11 +505,12 @@ dl_esp32p4_elemwise_store_exact:
     addi t4, t4, 16
     addi a4, a4, -1
     beqz a4, .Lunal_tail\@
-    esp.lp.setup 0, a4, .Lunal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lunal_chk\@, .Lunal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
         esp.movx.w.sar.bytes t4
         esp.src.q.qup q7, q6, q2
 .Lunal_lp\@: esp.vst.128.ip q7, a0, 16
+    esp32p4_hwlp_end a4, .Lunal_chk\@
 .Lunal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     add  a5, a5, t5
@@ -553,25 +562,28 @@ dl_esp32p4_elemwise_store_exact:
     mv   a2, a6
     .ifc \op_ld_macro, none
         .ifc \bcast, n_n
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a1, 16
             esp.vld.128.ip q5, a2, 16
             \op_macro q0, q5
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
         .ifc \bcast, n_1
         esp.vldbc.16.ip q3, a2, 0
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a1, 16
             \op_macro q0, q3
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
         .ifc \bcast, 1_n
         esp.vldbc.16.ip q3, a1, 0
-        esp.lp.setup 0, a4, .Llp\@
+        esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
             esp.vld.128.ip q0, a2, 16
             \op_macro q3, q0
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
         .endif
     .else
         .ifc \bcast, n_n
@@ -579,10 +591,11 @@ dl_esp32p4_elemwise_store_exact:
             esp.vld.128.ip q0, a1, 16
             addi a5, a4, -1
             beqz a5, .Lnn_last\@
-            esp.lp.setup 0, a5, .Llp\@
+            esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
                 esp.vld.128.ip q5, a2, 16
                 \op_ld_macro q0, a1, q0, q5
 .Llp\@:         esp.vst.128.ip q2, a0, 16
+            esp32p4_hwlp_end a5, .Lchk\@
 .Lnn_last\@:
             esp.vld.128.ip q5, a2, 16
             \op_macro q0, q5
@@ -593,13 +606,14 @@ dl_esp32p4_elemwise_store_exact:
             addi a5, a4, -1
             srli a5, a5, 1
             beqz a5, .Lnn_tail\@
-            esp.lp.setup 0, a5, .Llp\@
+            esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
                 \op_ld_macro q1, a1, q0, q5
                 esp.vld.128.ip q6, a2, 16
                 esp.vst.128.ip q2, a0, 16
                 \op_ld_macro q0, a1, q1, q6
                 esp.vld.128.ip q5, a2, 16
 .Llp\@:         esp.vst.128.ip q2, a0, 16
+            esp32p4_hwlp_end a5, .Lchk\@
 .Lnn_tail\@:
             andi a5, a4, 1
             bnez a5, .Lnn_last\@
@@ -616,9 +630,10 @@ dl_esp32p4_elemwise_store_exact:
         esp.vld.128.ip q0, a1, 16
         addi a5, a4, -1
         beqz a5, .Ln1_last\@
-        esp.lp.setup 0, a5, .Llp\@
+        esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
             \op_ld_macro q0, a1, q0, q3
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
 .Ln1_last\@:
         \op_macro q0, q3
         esp.vst.128.ip q2, a0, 16
@@ -628,9 +643,10 @@ dl_esp32p4_elemwise_store_exact:
         esp.vld.128.ip q0, a2, 16
         addi a5, a4, -1
         beqz a5, .L1n_last\@
-        esp.lp.setup 0, a5, .Llp\@
+        esp32p4_hwlp_begin 0, a5, .Lchk\@, .Llp\@
             \op_ld_macro q0, a2, q3, q0
 .Llp\@:     esp.vst.128.ip q2, a0, 16
+        esp32p4_hwlp_end a5, .Lchk\@
 .L1n_last\@:
         \op_macro q3, q0
         esp.vst.128.ip q2, a0, 16
@@ -672,28 +688,31 @@ dl_esp32p4_elemwise_store_exact:
     mv   a1, t2
     mv   a2, a6
     .ifc \bcast, n_n
-    esp.lp.setup 0, a4, .Llp\@
+    esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
         esp.vld.128.ip q0, a1, 16
         esp.vld.128.ip q5, a2, 16
         \op_macro q0, q5
         esp.vunzip.8 q2, q7
 .Llp\@: esp.vst.l.64.ip q2, a0, 8
+    esp32p4_hwlp_end a5, .Lchk\@
     .endif
     .ifc \bcast, n_1
     esp.vldbc.16.ip q3, a2, 0
-    esp.lp.setup 0, a4, .Llp\@
+    esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
         esp.vld.128.ip q0, a1, 16
         \op_macro q0, q3
         esp.vunzip.8 q2, q7
 .Llp\@: esp.vst.l.64.ip q2, a0, 8
+    esp32p4_hwlp_end a5, .Lchk\@
     .endif
     .ifc \bcast, 1_n
     esp.vldbc.16.ip q3, a1, 0
-    esp.lp.setup 0, a4, .Llp\@
+    esp32p4_hwlp_begin_ro 0, a4, a5, .Lchk\@, .Llp\@
         esp.vld.128.ip q0, a2, 16
         \op_macro q3, q0
         esp.vunzip.8 q2, q7
 .Llp\@: esp.vst.l.64.ip q2, a0, 8
+    esp32p4_hwlp_end a5, .Lchk\@
     .endif
 .Ldone\@:
     esp32p4_elemwise_aligned_loop_step .Lrow_loop\@
@@ -733,10 +752,11 @@ dl_esp32p4_elemwise_store_exact:
     andi a5, a0, 7
     bnez a5, .Lunal\@
     beqz a4, .Lal_tail\@
-    esp.lp.setup 0, a4, .Lal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lal_chk\@, .Lal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
         esp.vunzip.8 q2, q7
 .Lal_lp\@: esp.vst.l.64.ip q2, a0, 8
+    esp32p4_hwlp_end a4, .Lal_chk\@
 .Lal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     esp.vunzip.8 q2, q7
@@ -777,13 +797,14 @@ dl_esp32p4_elemwise_store_exact:
     addi t4, t4, 16
     addi a4, a4, -1
     beqz a4, .Lunal_tail\@
-    esp.lp.setup 0, a4, .Lunal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lunal_chk\@, .Lunal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
         esp.orq q7, q2, q2
         esp.vunzip.8 q2, q7
         esp.movx.w.sar.bytes t4
         esp.src.q.qup q7, q6, q2
 .Lunal_lp\@: esp.vst.l.64.ip q7, a0, 8
+    esp32p4_hwlp_end a4, .Lunal_chk\@
 .Lunal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     esp.orq q7, q2, q2
@@ -836,9 +857,10 @@ dl_esp32p4_elemwise_store_exact:
     andi a5, a0, 15
     bnez a5, .Lunal\@
     beqz a4, .Lal_tail\@
-    esp.lp.setup 0, a4, .Lal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lal_chk\@, .Lal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
 .Lal_lp\@: esp.vst.128.ip q2, a0, 16
+    esp32p4_hwlp_end a4, .Lal_chk\@
 .Lal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     esp.orq q7, q2, q2
@@ -877,11 +899,12 @@ dl_esp32p4_elemwise_store_exact:
     addi t4, t4, 16
     addi a4, a4, -1
     beqz a4, .Lunal_tail\@
-    esp.lp.setup 0, a4, .Lunal_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lunal_chk\@, .Lunal_lp\@
         esp32p4_unaligned_compute_vec \bcast, \op_macro
         esp.movx.w.sar.bytes t4
         esp.src.q.qup q7, q6, q2
 .Lunal_lp\@: esp.vst.128.ip q7, a0, 16
+    esp32p4_hwlp_end a4, .Lunal_chk\@
 .Lunal_tail\@:
     esp32p4_unaligned_compute_tail \bcast, \op_macro
     add  a5, a5, t5

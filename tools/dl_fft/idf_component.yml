@@ -1,4 +1,4 @@
-version: "0.8.1"
+version: "0.8.2"
 license: "MIT"
 description: dl_fft is a lightweight and efficient fft library for all espressif chips.
 url: https://github.com/espressif/esp-dl/tree/master/esp-dl/tools/dl_fft
