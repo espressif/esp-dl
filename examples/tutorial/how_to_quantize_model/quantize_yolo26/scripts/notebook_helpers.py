@@ -59,7 +59,8 @@ def prune_graph_safely(graph: BaseGraph) -> BaseGraph:
         for var in list(graph.variables.values()):
             if var.name in graph.inputs or var.name in graph.outputs:
                 continue
-            if len(var.dest_ops) == 0:
+            # Outputs of a live op stay: they are positional (e.g. Split).
+            if var.source_op is None and len(var.dest_ops) == 0:
                 dead_vars.append(var)
 
         for var in dead_vars:
