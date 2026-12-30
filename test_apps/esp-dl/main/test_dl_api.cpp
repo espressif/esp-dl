@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 static const char *TAG = "TEST DL MODEL";
@@ -279,6 +281,187 @@ TEST_CASE("Test dl tensor API: partial tile transpose", "[api]")
                     const int output_index = batch * shape.rows * shape.columns + column * shape.rows + row;
                     TEST_ASSERT_EQUAL_INT16(input_values[input_index], actual[output_index]);
                 }
+            }
+        }
+    }
+}
+
+template <typename T>
+static T make_transpose_pattern(int index)
+{
+    if constexpr (std::is_same<T, bool>::value) {
+        return ((index * 7 + 3) & 1) != 0;
+    } else if constexpr (std::is_same<T, float>::value) {
+        return static_cast<float>((index * 19 + 7) % 251 - 125) * 0.125f;
+    } else if constexpr (std::is_signed<T>::value) {
+        return static_cast<T>((index * 19 + 7) % 199 - 99);
+    } else {
+        return static_cast<T>((index * 19 + 7) % 251);
+    }
+}
+
+template <typename T>
+static void verify_transpose_case(const std::vector<int> &in_shape, const std::vector<int> &perm, dtype_t dtype)
+{
+    const int dims = static_cast<int>(in_shape.size());
+    std::vector<int> out_shape(dims);
+    for (int i = 0; i < dims; ++i) {
+        const int p = perm[i] < 0 ? perm[i] + dims : perm[i];
+        out_shape[i] = in_shape[p];
+    }
+
+    TensorBase input(in_shape, nullptr, 0, dtype);
+    TensorBase output(out_shape, nullptr, 0, dtype);
+    T *in_ptr = input.get_element_ptr<T>();
+    for (int i = 0; i < input.get_size(); ++i) {
+        in_ptr[i] = make_transpose_pattern<T>(i);
+    }
+    memset(output.get_element_ptr(), 0x5A, output.get_bytes());
+
+    output.transpose(&input, perm);
+    TEST_ASSERT_EQUAL_INT(dims, static_cast<int>(output.shape.size()));
+    for (int i = 0; i < dims; ++i) {
+        TEST_ASSERT_EQUAL_INT(out_shape[i], output.shape[i]);
+    }
+
+    std::vector<int> in_stride(dims, 1);
+    std::vector<int> out_stride(dims, 1);
+    for (int i = dims - 2; i >= 0; --i) {
+        in_stride[i] = in_stride[i + 1] * in_shape[i + 1];
+        out_stride[i] = out_stride[i + 1] * out_shape[i + 1];
+    }
+
+    std::unique_ptr<T[]> expected(new T[output.get_size()]);
+    for (int idx = 0; idx < input.get_size(); ++idx) {
+        int rem = idx;
+        int coords[16] = {};
+        for (int d = 0; d < dims; ++d) {
+            coords[d] = rem / in_stride[d];
+            rem %= in_stride[d];
+        }
+        int out_idx = 0;
+        for (int d = 0; d < dims; ++d) {
+            const int p = perm[d] < 0 ? perm[d] + dims : perm[d];
+            out_idx += coords[p] * out_stride[d];
+        }
+        expected[out_idx] = in_ptr[idx];
+    }
+
+    TEST_ASSERT_EQUAL_INT(0, memcmp(expected.get(), output.get_element_ptr(), output.get_bytes()));
+}
+
+template <typename T>
+static void verify_transpose_dtype_suite(dtype_t dtype)
+{
+    // Odd / non-SIMD dimensions (scalar 8x8 tiled fallback on S3, non-PIE, or small P4 shapes).
+    verify_transpose_case<T>({16, 33}, {1, 0}, dtype);
+    verify_transpose_case<T>({9, 129}, {1, 0}, dtype);
+    verify_transpose_case<T>({1, 16, 1, 33}, {0, 3, 2, 1}, dtype);
+    verify_transpose_case<T>({2, 17, 129}, {0, 2, 1}, dtype);
+    verify_transpose_case<T>({3, 7, 5}, {0, 2, 1}, dtype);
+    verify_transpose_case<T>({1, 25, 35}, {2, 0, 1}, dtype);
+
+    // Size-1 axis reordering (layout-preserving view copy fast path).
+    verify_transpose_case<T>({1, 16, 1, 33}, {2, 1, 0, 3}, dtype);
+    verify_transpose_case<T>({1, 33}, {1, 0}, dtype);
+    verify_transpose_case<T>({4, 1, 8, 1}, {0, 3, 2, 1}, dtype);
+
+    // Aligned SIMD shapes (regression coverage for PIE v1/v2 2D and K>1 block kernels).
+    verify_transpose_case<T>({64, 32}, {1, 0}, dtype);
+    verify_transpose_case<T>({3, 32, 32}, {0, 2, 1}, dtype);
+    verify_transpose_case<T>({16, 32, 16}, {1, 0, 2}, dtype);
+
+    // In-place (output == input) and partial-overlap view transpose for size-1 axis reordering.
+    {
+        std::vector<int> shape = {1, 16, 1, 33};
+        TensorBase tensor(shape, nullptr, 0, dtype);
+        T *ptr = tensor.get_element_ptr<T>();
+        std::unique_ptr<T[]> orig(new T[tensor.get_size()]);
+        for (int i = 0; i < tensor.get_size(); ++i) {
+            ptr[i] = make_transpose_pattern<T>(i);
+            orig[i] = ptr[i];
+        }
+
+        // Separate TensorBase sharing the exact same buffer (output == input).
+        TensorBase alias({1, 1, 16, 33}, ptr, 0, dtype, false);
+        alias.transpose(&tensor, {0, 2, 1, 3});
+        TEST_ASSERT_EQUAL_INT(0, memcmp(orig.get(), alias.get_element_ptr(), alias.get_bytes()));
+
+        // Same-object in-place transpose (this == input).
+        tensor.transpose(&tensor, {0, 2, 1, 3});
+        TEST_ASSERT_EQUAL_INT(1, tensor.shape[0]);
+        TEST_ASSERT_EQUAL_INT(1, tensor.shape[1]);
+        TEST_ASSERT_EQUAL_INT(16, tensor.shape[2]);
+        TEST_ASSERT_EQUAL_INT(33, tensor.shape[3]);
+        TEST_ASSERT_EQUAL_INT(0, memcmp(orig.get(), tensor.get_element_ptr(), tensor.get_bytes()));
+    }
+
+    // Partially overlapping buffers on size-1 axis reordering (verifies memmove safety).
+    {
+        const int elems = 16 * 33;
+        const int shift = 5;
+        std::unique_ptr<T[]> backing(new T[elems + shift]);
+        std::unique_ptr<T[]> orig(new T[elems]);
+        for (int i = 0; i < elems; ++i) {
+            backing[i] = make_transpose_pattern<T>(i);
+            orig[i] = backing[i];
+        }
+        TensorBase src({1, 16, 1, 33}, backing.get(), 0, dtype, false);
+        TensorBase dst({1, 1, 16, 33}, backing.get() + shift, 0, dtype, false);
+        dst.transpose(&src, {0, 2, 1, 3});
+        TEST_ASSERT_EQUAL_INT(0, memcmp(orig.get(), dst.get_element_ptr(), dst.get_bytes()));
+    }
+}
+
+TEST_CASE("Test dl tensor API: transpose view copy, tiled fallback, and non-compact strides", "[api]")
+{
+    verify_transpose_dtype_suite<int8_t>(DATA_TYPE_INT8);
+    verify_transpose_dtype_suite<uint8_t>(DATA_TYPE_UINT8);
+    verify_transpose_dtype_suite<bool>(DATA_TYPE_BOOL);
+    verify_transpose_dtype_suite<int16_t>(DATA_TYPE_INT16);
+    verify_transpose_dtype_suite<uint16_t>(DATA_TYPE_UINT16);
+    verify_transpose_dtype_suite<int32_t>(DATA_TYPE_INT32);
+    verify_transpose_dtype_suite<uint32_t>(DATA_TYPE_UINT32);
+    verify_transpose_dtype_suite<float>(DATA_TYPE_FLOAT);
+
+    // Non-compact input_axis_offset: 2D transpose on padded rows (stride {8, 1} for shape {4, 5}).
+    {
+        std::vector<int16_t> padded(4 * 8, -1);
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                padded[r * 8 + c] = static_cast<int16_t>(r * 10 + c + 1);
+            }
+        }
+        TensorBase input({4, 5}, padded.data(), 0, DATA_TYPE_INT16, false);
+        input.axis_offset = {8, 1};
+        TensorBase output({5, 4}, nullptr, 0, DATA_TYPE_INT16);
+        memset(output.get_element_ptr(), 0x5A, output.get_bytes());
+        output.transpose(&input, {1, 0});
+        const int16_t *actual = output.get_element_ptr<int16_t>();
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(r * 10 + c + 1), actual[c * 4 + r]);
+            }
+        }
+    }
+
+    // Non-compact input_axis_offset with size-1 axis reordering must not take compact memcpy path.
+    {
+        std::vector<int16_t> strided(4 * 10, -1);
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                strided[r * 10 + c * 2] = static_cast<int16_t>(r * 100 + c + 1);
+            }
+        }
+        TensorBase input({1, 4, 1, 5}, strided.data(), 0, DATA_TYPE_INT16, false);
+        input.axis_offset = {40, 10, 10, 2};
+        TensorBase output({1, 4, 1, 5}, nullptr, 0, DATA_TYPE_INT16);
+        memset(output.get_element_ptr(), 0x5A, output.get_bytes());
+        output.transpose(&input, {2, 1, 0, 3});
+        const int16_t *actual = output.get_element_ptr<int16_t>();
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(r * 100 + c + 1), actual[r * 5 + c]);
             }
         }
     }

@@ -700,7 +700,8 @@ TensorBase *TensorBase::reshape(std::vector<int> shape)
     return this;
 }
 
-#if CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST
+static constexpr int kTransposeMaxDims = 16;
+
 static bool is_compact_row_major(const std::vector<int> &shape, const std::vector<int> &axis_offset)
 {
     if (shape.empty() || axis_offset.size() != shape.size()) {
@@ -710,7 +711,7 @@ static bool is_compact_row_major(const std::vector<int> &shape, const std::vecto
         return false;
     }
     int off = 1;
-    for (int i = (int)shape.size() - 2; i >= 0; --i) {
+    for (int i = static_cast<int>(shape.size()) - 2; i >= 0; --i) {
         off *= shape[i + 1];
         if (axis_offset[i] != off) {
             return false;
@@ -719,39 +720,50 @@ static bool is_compact_row_major(const std::vector<int> &shape, const std::vecto
     return true;
 }
 
+static bool buffers_separate(const void *a, const void *b, size_t bytes)
+{
+    const uint64_t a_begin = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a));
+    const uint64_t b_begin = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(b));
+    return a_begin + bytes <= b_begin || b_begin + bytes <= a_begin;
+}
+
 // Fold size-1 dims, then match leading identity + two-group swap + trailing inner block.
 // Result is `batch` independent transposes of an N×M grid of K-element blocks.
 static bool analyze_transpose_2d(
     const std::vector<int> &shape, const std::vector<int> &perm, int &batch, int &N, int &M, int &K)
 {
-    const int dims = (int)shape.size();
-    if (dims == 0 || (int)perm.size() != dims) {
+    const int dims = static_cast<int>(shape.size());
+    if (dims <= 0 || dims > kTransposeMaxDims || static_cast<int>(perm.size()) != dims) {
         return false;
     }
 
-    std::vector<int> old_to_new(dims, -1);
-    std::vector<int> sq_shape;
-    sq_shape.reserve(dims);
+    int old_to_new[kTransposeMaxDims];
+    int sq_shape[kTransposeMaxDims];
+    int nd = 0;
     for (int i = 0; i < dims; ++i) {
         if (shape[i] > 1) {
-            old_to_new[i] = (int)sq_shape.size();
-            sq_shape.push_back(shape[i]);
+            old_to_new[i] = nd;
+            sq_shape[nd++] = shape[i];
+        } else {
+            old_to_new[i] = -1;
         }
     }
 
-    std::vector<int> sq_perm;
-    sq_perm.reserve(sq_shape.size());
+    int sq_perm[kTransposeMaxDims];
+    int sq_perm_len = 0;
     for (int i = 0; i < dims; ++i) {
-        int mapped = old_to_new[perm[i]];
+        if (perm[i] < 0 || perm[i] >= dims) {
+            return false;
+        }
+        const int mapped = old_to_new[perm[i]];
         if (mapped >= 0) {
-            sq_perm.push_back(mapped);
+            sq_perm[sq_perm_len++] = mapped;
         }
     }
-    if (sq_perm.size() != sq_shape.size()) {
+    if (sq_perm_len != nd) {
         return false;
     }
 
-    const int nd = (int)sq_shape.size();
     if (nd <= 1) {
         batch = 1;
         N = nd == 0 ? 1 : sq_shape[0];
@@ -818,39 +830,21 @@ static bool analyze_transpose_2d(
     return N >= 1 && M >= 1 && K >= 1;
 }
 
+#if CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST
 template <typename T>
-static bool try_simd_transpose(T *output,
-                               const T *input,
-                               const std::vector<int> &input_shape,
-                               const std::vector<int> &input_axis_offset,
-                               const std::vector<int> &perm)
+static bool try_simd_transpose(T *output, const T *input, int batch, int N, int M, int K)
 {
-    int batch = 0, N = 0, M = 0, K = 0;
-    if (!analyze_transpose_2d(input_shape, perm, batch, N, M, K)) {
-        return false;
-    }
-
-    if (!is_compact_row_major(input_shape, input_axis_offset)) {
-        return false;
-    }
-
-    const size_t plane = (size_t)N * (size_t)M * (size_t)K;
-    const size_t total_bytes = (size_t)batch * plane * sizeof(T);
-    if (N == 1 || M == 1) {
-        memcpy(output, input, total_bytes);
-        return true;
-    }
     if ((reinterpret_cast<uintptr_t>(output) | reinterpret_cast<uintptr_t>(input)) & 0xf) {
         return false;
     }
 
+    const size_t plane = static_cast<size_t>(N) * static_cast<size_t>(M) * static_cast<size_t>(K);
+
     if constexpr (std::is_same<T, int8_t>::value) {
         bool partial = false;
 #if CONFIG_PIE_V2_BOOST
-        const uintptr_t src_begin = reinterpret_cast<uintptr_t>(input);
-        const uintptr_t dst_begin = reinterpret_cast<uintptr_t>(output);
-        const bool separate =
-            uint64_t(src_begin) + total_bytes <= dst_begin || uint64_t(dst_begin) + total_bytes <= src_begin;
+        const size_t total_bytes = static_cast<size_t>(batch) * plane * sizeof(T);
+        const bool separate = buffers_separate(input, output, total_bytes);
         partial = K == 1 && N >= 8 && M >= 16 && plane >= 1024 && ((N & 7) || (M & 15)) && separate;
 #endif
         if (K == 1 && (((N % 8 == 0) && (M % 16 == 0)) || partial)) {
@@ -889,10 +883,8 @@ static bool try_simd_transpose(T *output,
     } else if constexpr (std::is_same<T, int16_t>::value) {
         bool partial = false;
 #if CONFIG_PIE_V2_BOOST
-        const uintptr_t src_begin = reinterpret_cast<uintptr_t>(input);
-        const uintptr_t dst_begin = reinterpret_cast<uintptr_t>(output);
-        const bool separate =
-            uint64_t(src_begin) + total_bytes <= dst_begin || uint64_t(dst_begin) + total_bytes <= src_begin;
+        const size_t total_bytes = static_cast<size_t>(batch) * plane * sizeof(T);
+        const bool separate = buffers_separate(input, output, total_bytes);
         partial = K == 1 && N >= 8 && M >= 8 && plane >= 1024 && ((N & 7) || (M & 7)) && separate;
 #endif
         if (K == 1 && (((N % 8 == 0) && (M % 8 == 0)) || partial)) {
@@ -933,7 +925,53 @@ static bool try_simd_transpose(T *output,
 }
 #endif
 
-static constexpr int kTransposeMaxDims = 16;
+// 8x8 cache-tiled scalar 2D transpose for non-overlapping buffers that do not
+// match a SIMD kernel (e.g. non-aligned dims on ESP32-S3, small non-aligned
+// shapes on ESP32-P4, non-PIE chips, or 32-bit/unsigned dtypes).
+template <typename T>
+static void transpose_2d_tiled_scalar(T *output, const T *input, int batch, int N, int M)
+{
+    constexpr int kTile = 8;
+    const size_t plane = static_cast<size_t>(N) * static_cast<size_t>(M);
+    for (int b = 0; b < batch; ++b) {
+        const T *src = input + static_cast<size_t>(b) * plane;
+        T *dst = output + static_cast<size_t>(b) * plane;
+        for (int n0 = 0; n0 < N; n0 += kTile) {
+            const int n_end = (n0 + kTile < N) ? (n0 + kTile) : N;
+            for (int m0 = 0; m0 < M; m0 += kTile) {
+                const int m_end = (m0 + kTile < M) ? (m0 + kTile) : M;
+                if (n_end - n0 == kTile && m_end - m0 == kTile) {
+                    for (int n = n0; n < n0 + kTile; ++n) {
+                        const T *srow = src + static_cast<size_t>(n) * M + m0;
+                        T *d = dst + static_cast<size_t>(m0) * N + n;
+                        *d = srow[0];
+                        d += N;
+                        *d = srow[1];
+                        d += N;
+                        *d = srow[2];
+                        d += N;
+                        *d = srow[3];
+                        d += N;
+                        *d = srow[4];
+                        d += N;
+                        *d = srow[5];
+                        d += N;
+                        *d = srow[6];
+                        d += N;
+                        *d = srow[7];
+                    }
+                } else {
+                    for (int n = n0; n < n_end; ++n) {
+                        const T *srow = src + static_cast<size_t>(n) * M;
+                        for (int m = m0; m < m_end; ++m) {
+                            dst[static_cast<size_t>(m) * N + n] = srow[m];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 // Last-dim memcpy + pointer walking. Trailing identity axes that are packed in
 // the input are copied as one contiguous block; remaining axes step pointers.
@@ -1030,7 +1068,22 @@ TensorBase *TensorBase::transpose(T *input_element,
     for (int i = 0; i < dims; ++i) {
         if (perm[i] < 0)
             perm[i] = dims + perm[i];
-        this->shape[i] = input_shape[perm[i]];
+    }
+
+    int batch = 0, N = 0, M = 0, K = 0;
+    const bool compact_2d =
+        is_compact_row_major(input_shape, input_axis_offset) && analyze_transpose_2d(input_shape, perm, batch, N, M, K);
+
+    if (&this->shape == &input_shape) {
+        std::vector<int> new_shape(dims);
+        for (int i = 0; i < dims; ++i) {
+            new_shape[i] = input_shape[perm[i]];
+        }
+        this->shape = std::move(new_shape);
+    } else {
+        for (int i = 0; i < dims; ++i) {
+            this->shape[i] = input_shape[perm[i]];
+        }
     }
 
     this->axis_offset[dims - 1] = 1;
@@ -1039,13 +1092,33 @@ TensorBase *TensorBase::transpose(T *input_element,
     }
     T *output_element = (T *)this->get_element_ptr();
 
+    if (compact_2d) {
+        const size_t plane = static_cast<size_t>(N) * static_cast<size_t>(M) * static_cast<size_t>(K);
+        const size_t total_bytes = static_cast<size_t>(batch) * plane * sizeof(T);
+        if (N == 1 || M == 1) {
+            if (output_element != input_element) {
+                if (buffers_separate(input_element, output_element, total_bytes)) {
+                    memcpy(output_element, input_element, total_bytes);
+                } else {
+                    memmove(output_element, input_element, total_bytes);
+                }
+            }
+            return this;
+        }
+
 #if CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST
-    if constexpr (std::is_same<T, int8_t>::value || std::is_same<T, int16_t>::value) {
-        if (try_simd_transpose(output_element, input_element, input_shape, input_axis_offset, perm)) {
+        if constexpr (std::is_same<T, int8_t>::value || std::is_same<T, int16_t>::value) {
+            if (try_simd_transpose(output_element, input_element, batch, N, M, K)) {
+                return this;
+            }
+        }
+#endif
+
+        if (K == 1 && buffers_separate(input_element, output_element, total_bytes)) {
+            transpose_2d_tiled_scalar(output_element, input_element, batch, N, M);
             return this;
         }
     }
-#endif
 
     if (dims <= kTransposeMaxDims) {
         transpose_memcpy_fallback(
