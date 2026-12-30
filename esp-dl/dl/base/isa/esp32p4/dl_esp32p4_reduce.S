@@ -518,7 +518,7 @@
 .else
     li   t2, 16
 .endif
-    esp.lp.setup 0, t2, 1f
+    esp32p4_hwlp_begin 0, t2, .Lex_ik_mean_s8_lp\@, 1f
         lw       t3, 0(t0)
         fcvt.s.w ft1, t3, rne
         fdiv.s   ft1, ft1, ft0, rne
@@ -527,6 +527,7 @@
         sb       t3, 0(t1)
         addi     t0, t0, 4
 1:      addi     t1, t1, 1
+    esp32p4_hwlp_end t2, .Lex_ik_mean_s8_lp\@
     esp.vld.128.ip q3, a3, 0
 .endm
 
@@ -694,7 +695,7 @@
 .else
     li   t2, 16
 .endif
-    esp.lp.setup 0, t2, 1f
+    esp32p4_hwlp_begin 0, t2, .Lex_ik_l2_s8_lp\@, 1f
         lw        t3, 0(t0)
         fcvt.s.wu ft1, t3, rne
         fsqrt.s   ft1, ft1, rne
@@ -704,6 +705,7 @@
         sb        t3, 0(t1)
         addi      t0, t0, 4
 1:      addi      t1, t1, 1
+    esp32p4_hwlp_end t2, .Lex_ik_l2_s8_lp\@
     esp.vld.128.ip q3, a3, 0
 .endm
 
@@ -873,18 +875,20 @@
     mv   a3, a1
     esp.vld.128.ip q0, a3, 16
     esp.vld.128.ip q1, a3, 16
-    esp.lp.setup 0, a5, .Llp_2b_\@
+    esp32p4_hwlp_begin_ro 0, a5, t0, .Lchk_2x_\@, .Llp_2b_\@
         \step_ld_macro q0, a3, q0, .Llp_2a_\@
         \step_ld_macro q1, a3, q1, .Llp_2b_\@
+    esp32p4_hwlp_end t0, .Lchk_2x_\@
     \step_macro q0, .Llast2_a_\@
     \step_macro q1, .Llast2_b_\@
     esp32p4_odo_step .Lrow_2x_loop\@
     j    .Lir_epilogue\@
 .Lrow_1x_loop\@:
     mv   a3, a1
-    esp.lp.setup 0, a4, .Llp_1x_\@
+    esp32p4_hwlp_begin_ro 0, a4, t0, .Lchk_1x_\@, .Llp_1x_\@
         esp.vld.128.ip q0, a3, 16
         \step_macro q0, .Llp_1x_\@
+    esp32p4_hwlp_end t0, .Lchk_1x_\@
     esp32p4_odo_step .Lrow_1x_loop\@
 .Lir_epilogue\@:
     \epilogue_macro
@@ -913,9 +917,10 @@
     esp.vld.128.ip     q1, a3, 16
     addi a4, a4, -1
     beqz a4, .Lun_last1\@
-    esp.lp.setup 0, a4, .Llp\@
+    esp32p4_hwlp_begin 0, a4, .Lchk\@, .Llp\@
         esp.src.q.qup      q2, q0, q1
         \step_ld_macro     q1, a3, q2, .Llp\@
+    esp32p4_hwlp_end a4, .Lchk\@
 .Lun_last1\@:
     esp.src.q.qup      q2, q0, q1
     \step_macro        q2, .Llp_last\@
@@ -993,18 +998,20 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     mv   a3, a1
     esp.vld.128.ip q0, a3, 16
     esp.vld.128.ip q1, a3, 16
-    esp.lp.setup 0, a5, .Lfast_al_lp2\@
+    esp32p4_hwlp_begin_ro 0, a5, t0, .Lfast_al_2x_lp\@, .Lfast_al_lp2\@
         esp.vmulas.s16.xacc.ld.ip q0, a3, 16, q0, q0
 .Lfast_al_lp2\@: esp.vmulas.s16.xacc.ld.ip q1, a3, 16, q1, q1
+    esp32p4_hwlp_end t0, .Lfast_al_2x_lp\@
     esp.vmulas.s16.xacc q0, q0
     esp.vmulas.s16.xacc q1, q1
     esp32p4_odo_step .Lfast_al_2x_row\@
     j    .Lfast_al_epi\@
 .Lfast_al_1x_row\@:
     mv   a3, a1
-    esp.lp.setup 0, a4, .Lfast_al_lp1\@
+    esp32p4_hwlp_begin_ro 0, a4, t0, .Lfast_al_1x_lp\@, .Lfast_al_lp1\@
         esp.vld.128.ip q0, a3, 16
 .Lfast_al_lp1\@: esp.vmulas.s16.xacc q0, q0
+    esp32p4_hwlp_end t0, .Lfast_al_1x_lp\@
     esp32p4_odo_step .Lfast_al_1x_row\@
 .Lfast_al_epi\@:
     \fast_epi
@@ -1024,8 +1031,9 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     esp.vld.128.ip q0, a3, 16
     addi t5, t4, -1
     beqz t5, .Lwm_al_last1\@
-    esp.lp.setup 0, t5, .Lwm_al_lp\@
+    esp32p4_hwlp_begin 0, t5, .Lwm_al_lp_s\@, .Lwm_al_lp\@
 .Lwm_al_lp\@: esp.vmulas.s16.xacc.ld.ip q0, a3, 16, q0, q0
+    esp32p4_hwlp_end t5, .Lwm_al_lp_s\@
 .Lwm_al_last1\@:
     esp.vmulas.s16.xacc q0, q0
     esp32p4_flush_xacc_s64
@@ -1062,9 +1070,10 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     esp.vld.128.ip     q1, a3, 16
     addi a4, a4, -1
     beqz a4, .Lfast_un_last1\@
-    esp.lp.setup 0, a4, .Lfast_un_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lfast_un_lp_s\@, .Lfast_un_lp\@
         esp.src.q.qup             q2, q0, q1
 .Lfast_un_lp\@: esp.vmulas.s16.xacc.ld.ip q1, a3, 16, q2, q2
+    esp32p4_hwlp_end a4, .Lfast_un_lp_s\@
 .Lfast_un_last1\@:
     esp.src.q.qup       q2, q0, q1
     esp.vmulas.s16.xacc q2, q2
@@ -1095,9 +1104,10 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     esp.vld.128.ip     q1, a3, 16
     addi a4, t4, -1
     beqz a4, .Lwm_un_last1\@
-    esp.lp.setup 0, a4, .Lwm_un_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lwm_un_lp_s\@, .Lwm_un_lp\@
         esp.src.q.qup             q2, q0, q1
 .Lwm_un_lp\@: esp.vmulas.s16.xacc.ld.ip q1, a3, 16, q2, q2
+    esp32p4_hwlp_end a4, .Lwm_un_lp_s\@
 .Lwm_un_last1\@:
     esp.src.q.qup       q2, q0, q1
     esp.vmulas.s16.xacc q2, q2
@@ -1147,8 +1157,9 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     esp.vld.128.ip q0, a3, 16
     addi t5, t4, -1
     beqz t5, .Lwm_al_last1\@
-    esp.lp.setup 0, t5, .Lwm_al_lp\@
+    esp32p4_hwlp_begin 0, t5, .Lwm_s8_al_lp_s\@, .Lwm_al_lp\@
 .Lwm_al_lp\@: esp.vmulas.s8.xacc.ld.ip q0, a3, 16, q0, q0
+    esp32p4_hwlp_end t5, .Lwm_s8_al_lp_s\@
 .Lwm_al_last1\@:
     esp.vmulas.s8.xacc q0, q0
     esp32p4_flush_xacc_s64
@@ -1189,9 +1200,10 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_l1_unaligned,  init_s16_s
     esp.vld.128.ip     q1, a3, 16
     addi a4, t4, -1
     beqz a4, .Lwm_un_last1\@
-    esp.lp.setup 0, a4, .Lwm_un_lp\@
+    esp32p4_hwlp_begin 0, a4, .Lwm_s8_un_lp_s\@, .Lwm_un_lp\@
         esp.src.q.qup            q2, q0, q1
 .Lwm_un_lp\@: esp.vmulas.s8.xacc.ld.ip q1, a3, 16, q2, q2
+    esp32p4_hwlp_end a4, .Lwm_s8_un_lp_s\@
 .Lwm_un_last1\@:
     esp.src.q.qup      q2, q0, q1
     esp.vmulas.s8.xacc q2, q2
@@ -1282,9 +1294,10 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_min_unaligned, init_s16_m
     andi t3, s8, 1
     srli s8, s8, 1
     beqz s8, .Lal_rem\@
-    esp.lp.setup 0, s8, .Lal_lp_2b_\@
+    esp32p4_hwlp_begin 0, s8, .Lal_chk\@, .Lal_lp_2b_\@
         \step_ld_xp_macro q0, a3, a5, q0, .Lal_lp_2a_\@
         \step_ld_xp_macro q1, a3, a5, q1, .Lal_lp_2b_\@
+    esp32p4_hwlp_end s8, .Lal_chk\@
 .Lal_rem\@:
     beqz t3, .Lal_last2\@
     \step_ld_xp_macro q0, a3, a5, q0, .Lal_lp_rem\@
@@ -1332,9 +1345,10 @@ esp32p4_ir_unaligned_template dl_esp32p4_s16_reduce_ir_min_unaligned, init_s16_m
     esp32p4_odo_init
 .Lseg_loop\@:
     mv   a3, a1
-    esp.lp.setup 0, a4, .Lal_lp\@
+    esp32p4_hwlp_begin_ro 0, a4, t0, .Lal_chk\@, .Lal_lp\@
         esp.vld.128.xp q0, a3, a5
         \step_macro q0, .Lal_lp\@
+    esp32p4_hwlp_end t0, .Lal_chk\@
     esp32p4_odo_step .Lseg_loop\@
     \extract_macro
     esp.vst.128.ip q3, a0, 16
@@ -1436,11 +1450,12 @@ dl_esp32p4_reduce_store_exact:
     sub  s9, a5, t3           // s9 = row_stride - 15
 .Lseg_loop\@:
     mv   a3, a1
-    esp.lp.setup 0, a4, .Lunal_lp\@
+    esp32p4_hwlp_begin_ro 0, a4, t0, .Lunal_chk\@, .Lunal_lp\@
         esp.ld.128.usar.xp q0, a3, t3
         esp.vld.128.xp     q2, a3, s9
         esp.src.q          q0, q0, q2
         \step_macro q0, .Lunal_lp\@
+    esp32p4_hwlp_end t0, .Lunal_chk\@
     esp32p4_odo_step .Lseg_loop\@
     \extract_macro
     beqz s8, .Lal_store\@
@@ -1470,11 +1485,12 @@ dl_esp32p4_reduce_store_exact:
     sub  s9, a5, t3           // s9 = row_stride - wm1
 .Ltail_seg_loop\@:
     mv   a3, a1
-    esp.lp.setup 0, a4, .Ltail_lp\@
+    esp32p4_hwlp_begin_ro 0, a4, t0, .Ltail_chk\@, .Ltail_lp\@
         esp.ld.128.usar.xp q0, a3, t3
         esp.vld.128.xp     q2, a3, s9
         esp.src.q          q0, q0, q2
         \step_macro q0, .Ltail_lp\@
+    esp32p4_hwlp_end t0, .Ltail_chk\@
     esp32p4_odo_step .Ltail_seg_loop\@
     \extract_macro 1
     jal  t4, dl_esp32p4_reduce_store_exact
@@ -1559,7 +1575,7 @@ esp32p4_ik_out_unaligned_template dl_esp32p4_s16_reduce_ik_min_unaligned, init_i
     mv   t0, t3
     addi t1, sp, 160
     li   t2, 16
-    esp.lp.setup 0, t2, 1f
+    esp32p4_hwlp_begin 0, t2, .Lfl_qacc_lp\@, 1f
         lw   t3, 0(t0)
         srai t4, t3, 31
         lw   t5, 0(t1)
@@ -1572,6 +1588,7 @@ esp32p4_ik_out_unaligned_template dl_esp32p4_s16_reduce_ik_min_unaligned, init_i
         sw   t5, 4(t1)
         addi t0, t0, 4
 1:      addi t1, t1, 8
+    esp32p4_hwlp_end t2, .Lfl_qacc_lp\@
 .endm
 
 .macro esp32p4_ik_run_rows_s64 count_reg, step_macro, step_ld_xp_macro, is_aligned, done_lbl
@@ -1584,9 +1601,10 @@ esp32p4_ik_out_unaligned_template dl_esp32p4_s16_reduce_ik_min_unaligned, init_i
     andi t3, t0, 1
     srli t0, t0, 1
     beqz t0, .Liks64_rem\@
-    esp.lp.setup 0, t0, .Liks64_lp_2b_\@
+    esp32p4_hwlp_begin 0, t0, .Liks64_al_chk\@, .Liks64_lp_2b_\@
         \step_ld_xp_macro q0, a3, a5, q0, .Liks64_lp_2a_\@
         \step_ld_xp_macro q1, a3, a5, q1, .Liks64_lp_2b_\@
+    esp32p4_hwlp_end t0, .Liks64_al_chk\@
 .Liks64_rem\@:
     beqz t3, .Liks64_last2\@
     \step_ld_xp_macro q0, a3, a5, q0, .Liks64_lp_rem\@
@@ -1599,11 +1617,12 @@ esp32p4_ik_out_unaligned_template dl_esp32p4_s16_reduce_ik_min_unaligned, init_i
 \done_lbl:
 .else
     lw   t3, 296(sp)
-    esp.lp.setup 0, \count_reg, .Liks64_unal_lp\@
+    esp32p4_hwlp_begin_ro 0, \count_reg, t0, .Liks64_un_chk\@, .Liks64_unal_lp\@
         esp.ld.128.usar.xp q0, a3, t3
         esp.vld.128.xp     q2, a3, s9
         esp.src.q          q0, q0, q2
         \step_macro q0, .Liks64_unal_lp\@
+    esp32p4_hwlp_end t0, .Liks64_un_chk\@
 \done_lbl:
 .endif
 .endm
@@ -1668,12 +1687,13 @@ esp32p4_ik_out_unaligned_template dl_esp32p4_s16_reduce_ik_min_unaligned, init_i
     addi t0, sp, 32
     addi t1, sp, 32
     li   t2, 16
-    esp.lp.setup 0, t2, 1f
+    esp32p4_hwlp_begin 0, t2, .Lex_s64_qacc_lp\@, 1f
         lh      t3, 0(t0)
         esp.sat t3, t4, t5
         sb      t3, 0(t1)
         addi    t0, t0, 2
 1:      addi    t1, t1, 1
+    esp32p4_hwlp_end t2, .Lex_s64_qacc_lp\@
     addi a3, sp, 32
     esp.vld.128.ip q3, a3, 0
 .endm

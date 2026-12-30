@@ -13,6 +13,8 @@
 // limitations under the License.
 
 
+#include "dl_fft_hwlp_arp4.inc"
+
 // This is matrix multipliction function for esp32p4 processor.
     .text
     .align  4
@@ -25,6 +27,7 @@ dl_fft2r_fc32_arp4_:
     add sp,sp,-16
 #
     srli t6, a1, 1 // a6 = N2 = N/2
+    beqz t6, .Lfft2r_done
     li   t0, 1     // a7 - ie
 
 .fft2r_l1:
@@ -38,7 +41,7 @@ dl_fft2r_fc32_arp4_:
             flw     fa0, 0(t3)
             flw     fa1, 4(t3)
 
-            esp.lp.setup    0, t6, .fft2r_l3    // .fft2r_l3 - label to the last executed instruction
+            dl_fft_hwlp_begin_ro 0, t6, t2, .Lfft2r_l3_lp, .fft2r_l3
                 add      t5, t4, t6   // a12 = m = ia + N2
 
                 slli     a4, t5, 3    // a14 - pointer for m*2
@@ -67,6 +70,7 @@ dl_fft2r_fc32_arp4_:
                 fsw      ft11, 4(a3)
 
 .fft2r_l3:      add     t4, t4, 1       // ia++
+            dl_fft_hwlp_end t2, .Lfft2r_l3_lp
 
             add     t4, t4, t6
             add     t1, t1, 1           // j++
@@ -76,6 +80,7 @@ dl_fft2r_fc32_arp4_:
             srli    t6, t6, 1  // a6 = a6>>1
         BNEZ    t6, .fft2r_l1// Jump if > 0
 
+.Lfft2r_done:
 #
         add sp,sp,16
         li  a0,0
@@ -94,6 +99,7 @@ dl_ifft2r_fc32_arp4_:
     add sp,sp,-16
 #
     srli t6, a1, 1 // a6 = N2 = N/2
+    beqz t6, .Lifft2r_done
     li   t0, 1     // a7 - ie
 
 .ifft2r_l1:
@@ -109,7 +115,7 @@ dl_ifft2r_fc32_arp4_:
             // CHANGE: Negate the imaginary part of twiddle factors (complex conjugate)
             fneg.s  fa1, fa1    // s = -s (since w^-1 = w*)
 
-            esp.lp.setup    0, t6, .ifft2r_l3    // .fft2r_l3 - label to the last executed instruction
+            dl_fft_hwlp_begin_ro 0, t6, t2, .Lifft2r_l3_lp, .ifft2r_l3
                 add      t5, t4, t6   // a12 = m = ia + N2
 
                 slli     a4, t5, 3    // a14 - pointer for m*2
@@ -138,6 +144,7 @@ dl_ifft2r_fc32_arp4_:
                 fsw      ft11, 4(a3)
 
 .ifft2r_l3:      add     t4, t4, 1       // ia++
+            dl_fft_hwlp_end t2, .Lifft2r_l3_lp
 
             add     t4, t4, t6
             add     t1, t1, 1           // j++
@@ -147,6 +154,7 @@ dl_ifft2r_fc32_arp4_:
             srli    t6, t6, 1  // a6 = a6>>1
         BNEZ    t6, .ifft2r_l1// Jump if > 0
 
+.Lifft2r_done:
 #
         add sp,sp,16
         li  a0,0

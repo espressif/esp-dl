@@ -54,9 +54,10 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s16_sq_al\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s16_sq_al_lp\@, .Lp4_p1_s16_sq_al\@
         esp.vld.128.ip      q0, t6, 16
 .Lp4_p1_s16_sq_al\@: esp.vmulas.s16.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s16_sq_al_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -79,10 +80,11 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s16_sq_un\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s16_sq_un_lp\@, .Lp4_p1_s16_sq_un\@
         esp.ld.128.usar.ip  q2, t6, 16
         esp.src.q.qup       q0, q1, q2
 .Lp4_p1_s16_sq_un\@: esp.vmulas.s16.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s16_sq_un_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -120,11 +122,12 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s16_sq_al_mm\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s16_sq_al_mm_lp\@, .Lp4_p1_s16_sq_al_mm\@
         esp.vld.128.ip      q0, t6, 16
         esp.vmin.s16        q4, q4, q0
         esp.vmax.s16        q5, q5, q0
 .Lp4_p1_s16_sq_al_mm\@: esp.vmulas.s16.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s16_sq_al_mm_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -147,12 +150,13 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s16_sq_un_mm\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s16_sq_un_mm_lp\@, .Lp4_p1_s16_sq_un_mm\@
         esp.ld.128.usar.ip  q2, t6, 16
         esp.src.q.qup       q0, q1, q2
         esp.vmin.s16        q4, q4, q0
         esp.vmax.s16        q5, q5, q0
 .Lp4_p1_s16_sq_un_mm\@: esp.vmulas.s16.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s16_sq_un_mm_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -241,9 +245,10 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s8_sq_al\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s8_sq_al_lp\@, .Lp4_p1_s8_sq_al\@
         esp.vld.128.ip     q0, t6, 16
 .Lp4_p1_s8_sq_al\@: esp.vmulas.s8.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s8_sq_al_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -266,10 +271,11 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s8_sq_un\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s8_sq_un_lp\@, .Lp4_p1_s8_sq_un\@
         esp.ld.128.usar.ip q2, t6, 16
         esp.src.q.qup      q0, q1, q2
 .Lp4_p1_s8_sq_un\@: esp.vmulas.s8.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s8_sq_un_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -307,11 +313,12 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s8_sq_al_mm\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s8_sq_al_mm_lp\@, .Lp4_p1_s8_sq_al_mm\@
         esp.vld.128.ip     q0, t6, 16
         esp.vmin.s8        q4, q4, q0
         esp.vmax.s8        q5, q5, q0
 .Lp4_p1_s8_sq_al_mm\@: esp.vmulas.s8.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s8_sq_al_mm_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -334,12 +341,13 @@
 1:  mv   t4, t5
 2:
     esp.zero.xacc
-    esp.lp.setup 0, t4, .Lp4_p1_s8_sq_un_mm\@
+    esp32p4_hwlp_begin_ro 0, t4, t1, .Lp4_p1_s8_sq_un_mm_lp\@, .Lp4_p1_s8_sq_un_mm\@
         esp.ld.128.usar.ip q2, t6, 16
         esp.src.q.qup      q0, q1, q2
         esp.vmin.s8        q4, q4, q0
         esp.vmax.s8        q5, q5, q0
 .Lp4_p1_s8_sq_un_mm\@: esp.vmulas.s8.xacc q0, q0
+    esp32p4_hwlp_end t1, .Lp4_p1_s8_sq_un_mm_lp\@
     mv   s10, sp
     esp.st.s.xacc.ip s10, 8
     lw   t1, 0(sp)
@@ -606,7 +614,7 @@ dl_esp32p4_s16_rmsnorm:
     andi t1, t1, 15
     bnez t1, .Ls16_p2_unaligned
 
-    esp.lp.setup 0, t0, .Ls16_p2_al_end
+    esp32p4_hwlp_begin 0, t0, .Ls16_p2_al_chk, .Ls16_p2_al_end
         esp.vld.128.ip       q0, a1, 16
         esp.vld.128.ip       q1, s8, 16
         esp.zero.qacc
@@ -616,6 +624,7 @@ dl_esp32p4_s16_rmsnorm:
         esp.vmulas.s16.qacc  q0, q1
         esp.srcmb.s16.qacc   q3, t4, 1
 .Ls16_p2_al_end: esp.vst.128.ip q3, a0, 16
+    esp32p4_hwlp_end t0, .Ls16_p2_al_chk
     j    .Ls16_p2_tail
 
 .Ls16_p2_unaligned:
@@ -763,7 +772,7 @@ dl_esp32p4_s8_rmsnorm:
     andi t1, t1, 15
     bnez t1, .Ls8_p2_unaligned
 
-    esp.lp.setup 0, t0, .Ls8_p2_al_end
+    esp32p4_hwlp_begin 0, t0, .Ls8_p2_al_chk, .Ls8_p2_al_end
         esp.vldext.s8.ip     q0, q1, a1, 16
         esp.vldext.s8.ip     q2, q3, s8, 16
         esp.zero.qacc
@@ -780,6 +789,7 @@ dl_esp32p4_s8_rmsnorm:
         esp.srcmb.s8.qacc    q1, t4, 1
         esp.vunzip.8         q0, q1
 .Ls8_p2_al_end: esp.vst.128.ip q0, a0, 16
+    esp32p4_hwlp_end t0, .Ls8_p2_al_chk
     j    .Ls8_p2_tail
 
 .Ls8_p2_unaligned:

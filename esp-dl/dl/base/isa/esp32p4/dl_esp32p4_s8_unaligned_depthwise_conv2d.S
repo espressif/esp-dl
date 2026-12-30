@@ -199,7 +199,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_b_32, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -207,6 +207,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_b_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_32b_last:
                     esp.zero.qacc
@@ -219,7 +220,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias:
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_b_64, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -227,6 +228,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_b_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_64b_last:
                     esp.zero.qacc
@@ -239,13 +241,14 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias:
 
         esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_udw33_b_128, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_conv2d_128b_vector_bias  s8
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                     esp32p4_s8_128b_vector_shift_result  q3, t4
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_udw33_b_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_128b_last:
                 esp.zero.qacc
@@ -340,7 +343,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_br_32, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -349,6 +352,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_br_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_32b_last:
                     esp.zero.qacc
@@ -362,7 +366,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_br_64, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -371,6 +375,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_br_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_64b_last:
                     esp.zero.qacc
@@ -384,7 +389,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
 
         esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_udw33_br_128, esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_conv2d_128b_vector_bias  s8
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -392,6 +397,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu:
                     esp32p4_s8_128b_vector_relu  q3, s0, s1
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_udw33_br_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_bias_relu_128b_last:
                 esp.zero.qacc
@@ -483,13 +489,14 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_32, esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                         esp32p4_s8_128b_vector_shift_result  q3, t4
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_32b_last:
                     esp.zero.qacc
@@ -501,13 +508,14 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1:
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_64, esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                         esp32p4_s8_128b_vector_shift_result  q3, t4
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_64b_last:
                     esp.zero.qacc
@@ -519,12 +527,13 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1:
 
         esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_udw33_128, esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                     esp32p4_s8_128b_vector_shift_result  q3, t4
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_udw33_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_128b_last:
                 esp.zero.qacc
@@ -615,7 +624,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_r_32, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                         esp32p4_s8_128b_vector_shift_result  q3, t4
@@ -623,6 +632,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_r_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_32b_last:
                     esp.zero.qacc
@@ -635,7 +645,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_udw33_r_64, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                         esp32p4_s8_128b_vector_shift_result  q3, t4
@@ -643,6 +653,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_udw33_r_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_64b_last:
                     esp.zero.qacc
@@ -655,13 +666,14 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
 
         esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_udw33_r_128, esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                     esp32p4_s8_128b_vector_shift_result  q3, t4
                     esp32p4_s8_128b_vector_relu  q3, s0, s1
                 esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_udw33_r_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu_128b_last:
                 esp.zero.qacc
@@ -700,7 +712,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
 ############################################################################################################################################################
 .macro esp32p4_s8_unaligned_depthwise_conv2d_1ws1  input_v0, input_v1, input_back, input_ptr, filter_v0, filter_ptr, dilation_x_offset_16, dilation_y_offset, filter_w, filter_w_rs1_1, filter_y_offset, temp
     blez  \filter_w_rs1_1, 1f
-    esp.lp.setup  0, \filter_w_rs1_1, 0f
+    esp32p4_hwlp_begin_ro 0, \filter_w_rs1_1, \temp, .Llp_u1ws1\@, 0f
         esp.ld.128.usar.xp  \input_back, \input_ptr, \dilation_x_offset_16
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v0, \filter_v0
         esp.src.q.ld.ip  \input_v0, \input_ptr, 16, \input_v1, \input_back
@@ -708,6 +720,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
         esp.ld.128.usar.xp  \input_back, \input_ptr, \dilation_x_offset_16
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v1, \filter_v0
     0:  esp.src.q.ld.ip  \input_v1, \input_ptr, 16, \input_v0, \input_back
+    esp32p4_hwlp_end \temp, .Llp_u1ws1\@
 
     1:
     andi  \temp, \filter_w, 0xfffffffe
@@ -742,7 +755,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
 
 .macro esp32p4_s8_unaligned_depthwise_conv2d_1ws1_last  input_v0, input_v1, input_back, input_ptr, filter_v0, filter_ptr, dilation_x_offset_16, filter_w, filter_w_rs1_1, next_hws1, filter_y_offset, temp
     blez  \filter_w_rs1_1, 5f
-    esp.lp.setup  0, \filter_w_rs1_1, 4f
+    esp32p4_hwlp_begin_ro 0, \filter_w_rs1_1, \temp, .Llp_u1ws1_last\@, 4f
         esp.ld.128.usar.xp  \input_back, \input_ptr, \dilation_x_offset_16
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v0, \filter_v0
         esp.src.q.ld.ip  \input_v0, \input_ptr, 16, \input_v1, \input_back
@@ -750,6 +763,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
         esp.ld.128.usar.xp  \input_back, \input_ptr, \dilation_x_offset_16
         esp.vmulas.s8.qacc.ld.ip  \filter_v0, \filter_ptr, 16, \input_v1, \filter_v0
     4:  esp.src.q.ld.ip  \input_v1, \input_ptr, 16, \input_v0, \input_back
+    esp32p4_hwlp_end \temp, .Llp_u1ws1_last\@
 
     5:
     andi  \temp, \filter_w, 0xfffffffe
@@ -849,10 +863,11 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
     beqz  \temp, 19f
         18:
             beqz  \filter_w_rs1_1, 15f
-                esp.lp.setup  0, \filter_w_rs1_1, 14f
+                esp32p4_hwlp_begin_ro 0, \filter_w_rs1_1, \temp, .Llp_hwr1_w\@, 14f
                     esp32p4_s8_unaligned_depthwise_conv2d_11r1  \input_v0, \input_front, \input_back, \filter_v0, \filter_front, \filter_back, \input_ptr, \filter_ptr, \c_remainder, \dilation_x_offset_c_remainder
                     esp32p4_s8_unaligned_depthwise_conv2d_11r1  \input_v0, \input_front, \input_back, \filter_v0, \filter_front, \filter_back, \input_ptr, \filter_ptr, \c_remainder, \dilation_x_offset_c_remainder
                 14: nop
+                esp32p4_hwlp_end \temp, .Llp_hwr1_w\@
             15:
             andi  \temp, \filter_w, 0xfffffffe
             beq  \temp, \filter_w, 16f
@@ -874,9 +889,10 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_33c1_relu:
     19:
         # filter_w == 1
         beqz  \filter_h, 21f
-        esp.lp.setup  0, \filter_h, 20f
+        esp32p4_hwlp_begin_ro 0, \filter_h, \temp, .Llp_hwr1_w1\@, 20f
             esp32p4_s8_unaligned_depthwise_conv2d_11r1_padding  \input_v0, \input_front, \input_back, \filter_v0, \filter_front, \filter_back, \input_ptr, \filter_ptr, \c_remainder, \dilation_y_offset_c_remainder, \filter_y_offset
         20: nop
+        esp32p4_hwlp_end \temp, .Llp_hwr1_w1\@
     21:
 .endm
 
@@ -1426,7 +1442,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_b_32, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp.vld.128.ip  q7, t4, 16
@@ -1435,6 +1451,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_b_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_32b_last:
                     esp.zero.qacc
@@ -1448,7 +1465,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_b_64, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp.vld.128.ip  q7, t4, 16
@@ -1457,6 +1474,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_b_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_64b_last:
                     esp.zero.qacc
@@ -1470,7 +1488,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
 
         esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_b_128, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_conv2d_128b_vector_bias  s8
                     esp.vld.128.ip  q7, t4, 16
@@ -1478,6 +1496,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias:
                     esp32p4_s8_128b_vector_per_channel_shift_result  q3, q7
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_pc_udw33_b_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_128b_last:
                 esp.zero.qacc
@@ -1574,7 +1593,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_br_32, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp.vld.128.ip  q7, t4, 16
@@ -1584,6 +1603,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_br_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_32b_last:
                     esp.zero.qacc
@@ -1598,7 +1618,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_br_64, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b_loop_end
                         esp.zero.qacc
                         esp32p4_s8_conv2d_128b_vector_bias  s8
                         esp.vld.128.ip  q7, t4, 16
@@ -1608,6 +1628,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_br_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_64b_last:
                     esp.zero.qacc
@@ -1622,7 +1643,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
 
         esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_br_128, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b_loop_end
                     esp.zero.qacc
                     esp32p4_s8_conv2d_128b_vector_bias  s8
                     esp.vld.128.ip  q7, t4, 16
@@ -1631,6 +1652,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu:
                     esp32p4_s8_128b_vector_relu  q3, s0, s1
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_pc_udw33_br_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_bias_relu_128b_last:
                 esp.zero.qacc
@@ -1724,7 +1746,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_32, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b_loop_end
                         esp.zero.qacc
                         esp.vld.128.ip  q7, t4, 16
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -1732,6 +1754,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_32b_last:
                     esp.zero.qacc
@@ -1744,7 +1767,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1:
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_64, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b_loop_end
                         esp.zero.qacc
                         esp.vld.128.ip  q7, t4, 16
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -1752,6 +1775,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_64b_last:
                     esp.zero.qacc
@@ -1764,13 +1788,14 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1:
 
         esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_128, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b_loop_end
                     esp.zero.qacc
                     esp.vld.128.ip  q7, t4, 16
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
                     esp32p4_s8_128b_vector_per_channel_shift_result  q3, q7
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_pc_udw33_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_128b_last:
                 esp.zero.qacc
@@ -1863,7 +1888,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
             beq  t6, a6, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b
                 // esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_r_32, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b_loop_end
                         esp.zero.qacc
                         esp.vld.128.ip  q7, t4, 16
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -1872,6 +1897,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
                         esp32p4_s8_32b_unaligned_vector_store  q3, a0, t6
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_r_32
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_32b_last:
                     esp.zero.qacc
@@ -1885,7 +1911,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b:
                 beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b_last
-                    esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b_loop_end
+                    esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_r_64, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b_loop_end
                         esp.zero.qacc
                         esp.vld.128.ip  q7, t4, 16
                         esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -1894,6 +1920,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
                         esp32p4_s8_64b_unaligned_vector_store  q3, a0
                     esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b_loop_end:
                         nop
+                    esp32p4_hwlp_end t5, .Llp_pc_udw33_r_64
 
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_64b_last:
                     esp.zero.qacc
@@ -1907,7 +1934,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
 
         esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b:
             beqz  t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b_last
-                esp.lp.setup  0, t5, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b_loop_end
+                esp32p4_hwlp_begin 0, t5, .Llp_pc_udw33_r_128, esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b_loop_end
                     esp.zero.qacc
                     esp.vld.128.ip  q7, t4, 16
                     esp32p4_s8_unaligned_depthwise_conv2d_33s1  q0, q1, q2, q3, q4, q5, q6, a1, a3, a4, a5, t3
@@ -1915,6 +1942,7 @@ dl_esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu:
                     esp32p4_s8_128b_vector_relu  q3, s0, s1
                 esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b_loop_end:
                     esp32p4_s8_128b_aligned_vector_store  q3, a0
+                esp32p4_hwlp_end t5, .Llp_pc_udw33_r_128
 
             esp32p4_s8_unaligned_depthwise_conv2d_per_channel_33c1_relu_128b_last:
                 esp.zero.qacc

@@ -68,6 +68,7 @@ dl_fft2r_fc32_aes3_:
 // f7  - im_temp
 
     srli a6, a3, 1 // a6 = N2 = N/2
+    beqz a6, .Lfft2r_done
     movi.n a7, 1   // a7 - ie
 
 .ifft2r_l1:
@@ -103,6 +104,7 @@ dl_fft2r_fc32_aes3_:
     srli    a6, a6, 1     // a6 = a6>>1
     bnez    a6, .ifft2r_l1 // Jump if > 0
 
+.Lfft2r_done:
 	retw
 
 
@@ -137,6 +139,7 @@ dl_ifft2r_fc32_aes3_:
 // f7  - im_temp
 
     srli a6, a3, 1 // a6 = N2 = N/2
+    beqz a6, .Lifft2r_done
     movi.n a7, 1   // a7 - ie
 
 .fft2r_l1:
@@ -175,4 +178,5 @@ dl_ifft2r_fc32_aes3_:
     srli    a6, a6, 1     // a6 = a6>>1
     bnez    a6, .fft2r_l1 // Jump if > 0
 
+.Lifft2r_done:
 	retw

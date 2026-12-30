@@ -883,3 +883,119 @@ TEST_CASE("Test dl module API: Reduce s8 wide >int32/int40 cold s64 kernels (X-0
     int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
 }
+
+TEST_CASE("Test dl module API: Reduce >4095 vector/row HWLP boundary", "[op][reduce]")
+{
+    ESP_LOGI(TAG, "Test dl module API: Reduce >4095 vector/row HWLP boundary");
+
+    // Verify ESP32-P4 rev < 3.0 12-bit hardware-loop counter boundary (4095 / 4096 / 4097 / 2x-unrolled 8194).
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    if (largest < 320u * 1024u) {
+        ESP_LOGW(TAG,
+                 "Skipping Reduce >4095 HWLP boundary test: insufficient free memory (%u B)",
+                 static_cast<unsigned>(largest));
+        return;
+    }
+
+    int total_ram_size_before = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+
+    // 1. InnerReduce S16 Sum & Max across 2 odometer rows:
+    //    - 8194*8: even vec_cnt -> 2x-unrolled loop with a5 = (8194 - 2) / 2 = 4096 (wraps to 0 on 12-bit HWLP)
+    //    - 4097*8: odd vec_cnt  -> 1x loop with a4 = 4097 (wraps to 1 on 12-bit HWLP)
+    //    - 4097*8+3: unaligned  -> inner loop count = 4096 (wraps to 0 on 12-bit HWLP)
+    const int ir_lens[] = {8194 * 8, 4097 * 8, 4097 * 8 + 3};
+    for (int len : ir_lens) {
+        constexpr int rows = 2;
+        const size_t elems = static_cast<size_t>(rows) * static_cast<size_t>(len);
+        auto *x_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, elems * sizeof(int16_t), MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, rows * sizeof(int16_t), MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(x_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+
+        std::memset(x_buf, 0, elems * sizeof(int16_t));
+        // Place non-zero values at start, 4095th vec, 4096th vec, and final element so any HWLP truncation fails.
+        for (int r = 0; r < rows; ++r) {
+            int16_t *row = x_buf + static_cast<size_t>(r) * static_cast<size_t>(len);
+            const int16_t base = static_cast<int16_t>(100 + r * 37);
+            row[0] = base;
+            row[4095 * 8] = static_cast<int16_t>(base + 200);
+            row[4096 * 8] = static_cast<int16_t>(base + 500);
+            row[len - 1] = static_cast<int16_t>(base + 1000);
+        }
+
+        TensorBase tx({rows, len}, x_buf, -4, DATA_TYPE_INT16, false);
+        TensorBase ty({rows, 1}, y_buf, -4, DATA_TYPE_INT16, false);
+
+        std::memset(y_buf, 0x5A, rows * sizeof(int16_t));
+        module::ReduceSum rsum(1, 0, {1}, "hwlp_ir_sum_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+        rsum.run({&tx}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+        for (int r = 0; r < rows; ++r) {
+            const int16_t base = static_cast<int16_t>(100 + r * 37);
+            const int16_t expect = static_cast<int16_t>(4 * base + 1700);
+            TEST_ASSERT_EQUAL_INT16(expect, y_buf[r]);
+        }
+
+        std::memset(y_buf, 0x5A, rows * sizeof(int16_t));
+        module::ReduceMax rmax(1, 0, {1}, "hwlp_ir_max_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+        rmax.run({&tx}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+        for (int r = 0; r < rows; ++r) {
+            const int16_t base = static_cast<int16_t>(100 + r * 37);
+            TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(base + 1000), y_buf[r]);
+        }
+
+        heap_caps_free(x_buf);
+        heap_caps_free(y_buf);
+    }
+
+    // 2. InnerKeep S16 Sum & Max:
+    //    - {8194, 8}: aligned 2x-unrolled QACC (s8 = (8194 - 2) / 2 = 4096) & aligned Max (a4 = 8194)
+    //    - {4096, 11}: unaligned full + tail tile (a4 = 4096)
+    struct IkShape {
+        int rows;
+        int cols;
+    };
+    const IkShape ik_shapes[] = {{8194, 8}, {4096, 11}};
+    for (const auto &sh : ik_shapes) {
+        const size_t elems = static_cast<size_t>(sh.rows) * static_cast<size_t>(sh.cols);
+        auto *x_buf = static_cast<int16_t *>(heap_caps_aligned_alloc(16, elems * sizeof(int16_t), MALLOC_CAP_8BIT));
+        auto *y_buf = static_cast<int16_t *>(
+            heap_caps_aligned_alloc(16, static_cast<size_t>(sh.cols) * sizeof(int16_t), MALLOC_CAP_8BIT));
+        TEST_ASSERT_NOT_NULL(x_buf);
+        TEST_ASSERT_NOT_NULL(y_buf);
+
+        std::memset(x_buf, 0, elems * sizeof(int16_t));
+        const int mid_row = std::min(4095, sh.rows - 2);
+        for (int c = 0; c < sh.cols; ++c) {
+            const int16_t v0 = static_cast<int16_t>(10 + c * 3);
+            const int16_t v1 = static_cast<int16_t>(50 + c * 5);
+            const int16_t v2 = static_cast<int16_t>(300 + c * 7);
+            x_buf[0 * sh.cols + c] = v0;
+            x_buf[mid_row * sh.cols + c] = v1;
+            x_buf[(sh.rows - 1) * sh.cols + c] = v2;
+        }
+
+        TensorBase tx({sh.rows, sh.cols}, x_buf, -4, DATA_TYPE_INT16, false);
+        TensorBase ty({1, sh.cols}, y_buf, -4, DATA_TYPE_INT16, false);
+
+        std::memset(y_buf, 0x5A, static_cast<size_t>(sh.cols) * sizeof(int16_t));
+        module::ReduceSum rsum(1, 0, {0}, "hwlp_ik_sum_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+        rsum.run({&tx}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+        for (int c = 0; c < sh.cols; ++c) {
+            const int16_t expect = static_cast<int16_t>((10 + c * 3) + (50 + c * 5) + (300 + c * 7));
+            TEST_ASSERT_EQUAL_INT16(expect, y_buf[c]);
+        }
+
+        std::memset(y_buf, 0x5A, static_cast<size_t>(sh.cols) * sizeof(int16_t));
+        module::ReduceMax rmax(1, 0, {0}, "hwlp_ik_max_s16", MODULE_NON_INPLACE, QUANT_TYPE_SYMM_16BIT);
+        rmax.run({&tx}, {&ty}, RUNTIME_MODE_SINGLE_CORE);
+        for (int c = 0; c < sh.cols; ++c) {
+            TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(300 + c * 7), y_buf[c]);
+        }
+
+        heap_caps_free(x_buf);
+        heap_caps_free(y_buf);
+    }
+
+    int total_ram_size_end = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    TEST_ASSERT_EQUAL(true, total_ram_size_before == total_ram_size_end);
+}

@@ -1,3 +1,15 @@
+#ifndef DL_ESP32P4_COMMON_INC
+#define DL_ESP32P4_COMMON_INC
+
+#include "sdkconfig.h"
+#include "esp_idf_version.h"
+
+#if (ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 2)) || defined(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
+#define ESP32P4_HWLP_REV_LT3_WORKAROUND 1
+#else
+#define ESP32P4_HWLP_REV_LT3_WORKAROUND 0
+#endif
+
 ############################################################################################################################################################
 # esp32p4_common series
 ############################################################################################################################################################
@@ -430,3 +442,53 @@
     lui   \hi,   0xe0000                // -2^61
 95:
 .endm
+
+/* ==========================================================================
+ * ESP32-P4 Hardware Loop (esp.lp.setup) Rev < 3.0 Compatibility Guard
+ * ==========================================================================
+ * On ESP32-P4 silicon rev < 3.0 (ECO0/ECO1/ECO2), the HWLP unit has hardware
+ * limitations that were fixed in rev >= 3.0:
+ *   1. CSR_LOOPx_COUNT is 12-bit (max 4095); counts >= 4096 silently truncate.
+ *   2. Short loops (< 6 32-bit insns / < 24 B) or loops whose last instruction
+ *      is a coprocessor (PIE/FPU) instruction can mis-execute (verified on
+ *      rev v0.1 silicon: 2-insn PIE loops deterministically execute only 2
+ *      iterations on alternating slices even with interrupts disabled).
+ *   3. SOC_CPU_HAS_HWLOOP_STATE_BUG across preemption/interrupts.
+ *
+ * When targeting rev < 3.0 (or ESP-IDF < 5.5.2), these macros emit a 2-insn
+ * RV32I branch loop (`addi` + `bnez`) — full 32-bit count, immune to all
+ * rev < 3.0 HWLP errata, and smaller than chunked `esp.lp.setup`.
+ * On rev >= 3.0 they expand to a single zero-overhead `esp.lp.setup`.
+ *
+ * Preconditions:
+ *   - Count register (\rem_reg or \cnt_reg) is >= 1.
+ *   - \rem_reg is untouched by the loop body and is undefined on exit
+ *     (decremented to 0 on rev < 3.0, unchanged on rev >= 3.0); reload before reuse.
+ *   - \cnt_reg (in _ro variant) is preserved across the loop on all revisions.
+ */
+.macro esp32p4_hwlp_begin lp_id, rem_reg, loop_lbl, end_lbl
+#if ESP32P4_HWLP_REV_LT3_WORKAROUND
+\loop_lbl:
+#else
+    esp.lp.setup \lp_id, \rem_reg, \end_lbl
+#endif
+.endm
+
+/* Read-only count variant: preserves \cnt_reg across the loop on all revisions. */
+.macro esp32p4_hwlp_begin_ro lp_id, cnt_reg, rem_reg, loop_lbl, end_lbl
+#if ESP32P4_HWLP_REV_LT3_WORKAROUND
+    mv   \rem_reg, \cnt_reg
+\loop_lbl:
+#else
+    esp.lp.setup \lp_id, \cnt_reg, \end_lbl
+#endif
+.endm
+
+.macro esp32p4_hwlp_end rem_reg, loop_lbl
+#if ESP32P4_HWLP_REV_LT3_WORKAROUND
+    addi \rem_reg, \rem_reg, -1
+    bnez \rem_reg, \loop_lbl
+#endif
+.endm
+
+#endif /* DL_ESP32P4_COMMON_INC */

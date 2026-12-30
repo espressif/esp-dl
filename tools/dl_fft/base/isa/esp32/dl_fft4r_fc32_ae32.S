@@ -111,6 +111,7 @@ dl_fft4r_fc32_ae32_:
 //	bbsi    a6, 0, .ret_DSP_INVALID_LENGTH # if N not power of 4 : return(ESP_ERR_DSP_INVALID_LENGTH)
 
 	srli    a7, a6, 1     # log4N = dl_power_of_two(N) >> 1;
+	beqz    a7, .Lfft4r_done
 
 	addi.n  a6, a6, -1
 	ssr 		a6
@@ -204,6 +205,7 @@ dl_fft4r_fc32_ae32_:
 	bnez    a7, .stage    # if log4N > 0
 
 //	movi.n  a2, DSP_OK    # return(DSP_OK)
+.Lfft4r_done:
 	retw
 
 
@@ -236,6 +238,7 @@ dl_ifft4r_fc32_ae32_:
 //	bbsi    a6, 0, .ret_DSP_INVALID_LENGTH # if N not power of 4 : return(ESP_ERR_DSP_INVALID_LENGTH)
 
 	srli    a7, a6, 1     # log4N = dl_power_of_two(N) >> 1;
+	beqz    a7, .Lifft4r_done
 
 	addi.n  a6, a6, -1
 	ssr 		a6
@@ -329,4 +332,5 @@ dl_ifft4r_fc32_ae32_:
 	bnez    a7, .ifft_stage    # if log4N > 0
 
 //	movi.n  a2, DSP_OK    # return(DSP_OK)
+.Lifft4r_done:
 	retw

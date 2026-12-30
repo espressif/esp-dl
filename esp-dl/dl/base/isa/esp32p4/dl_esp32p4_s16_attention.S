@@ -1,3 +1,5 @@
+#include "dl_esp32p4_common.inc"
+
 ############################################################################################################################################################
 ####
 #### dl_esp32p4_s16_attention_qk_qacc_d32
@@ -372,7 +374,7 @@ dl_esp32p4_s16_attention_qk_qacc_generic:
 
     .option push
     .option norvc
-    esp.lp.setup 0, t6, .Lpv16_pass_end\@
+    esp32p4_hwlp_begin 0, t6, .Lpv16_pass_chk\@, .Lpv16_pass_end\@
     esp.vld.128.ip q0, a1, 16
     esp.vsmulas.s16.qacc.ld.incp q4, a2, q4, q0, 0
     esp.vsmulas.s16.qacc.ld.incp q5, a2, q5, q0, 1
@@ -383,6 +385,7 @@ dl_esp32p4_s16_attention_qk_qacc_generic:
     esp.vsmulas.s16.qacc.ld.incp q4, a2, q4, q0, 6
 .Lpv16_pass_end\@:
     esp.vsmulas.s16.qacc.ld.incp q5, a2, q5, q0, 7
+    esp32p4_hwlp_end t6, .Lpv16_pass_chk\@
     .option pop
 2:
     esp.vld.128.ip q0, a1, 16

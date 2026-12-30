@@ -1,4 +1,5 @@
 #include "dl_esp32p4_s8.S"
+#include "dl_esp32p4_common.inc"
 
 ############################################################################################################################################################
 ####
@@ -23,7 +24,7 @@
     beqz           \c_div_x_1, 1f
 
     # lp.setup 0, \c_div_x_1, 0f
-    esp.lp.setup 0, \c_div_x_1, 0f
+    esp32p4_hwlp_begin_ro 0, \c_div_x_1, t0, .Llp_11c16\@, 0f
     # 0:
         esp.vsmulas.s8.qacc.ld.incp \filter_v0, \filter_ptr, \filter_v0, \input_v0, 0
         esp.vsmulas.s8.qacc.ld.incp \filter_v1, \filter_ptr, \filter_v1, \input_v0, 1
@@ -42,6 +43,7 @@
         esp.vsmulas.s8.qacc.ld.incp \filter_v0, \filter_ptr, \filter_v0, \input_v0, 14
         esp.vsmulas.s8.qacc.ld.incp \input_v0,  \input_ptr,  \filter_v1, \input_v0, 15
     0:  esp.vld.128.ip              \filter_v1, \filter_ptr, 16
+    esp32p4_hwlp_end t0, .Llp_11c16\@
         # addi                        \c_div_x_1, \c_div_x_1,  -1
         # bgtz                        \c_div_x_1, 0b
 

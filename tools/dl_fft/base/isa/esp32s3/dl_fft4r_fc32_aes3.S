@@ -98,6 +98,7 @@ dl_fft4r_fc32_aes3_:
 	xor     a6, a6, a7
 
 	srli    a7, a6, 1     # log4N = dl_power_of_two(N) >> 1;
+	beqz    a7, .Lfft4r_done
 
 	addi.n  a6, a6, -1
 	ssr 		a6
@@ -182,6 +183,7 @@ dl_fft4r_fc32_aes3_:
 	addi.n  a7, a7, -1    # log4N--
 	bnez    a7, .stage    # if log4N > 0
 
+.Lfft4r_done:
 	retw
 
 
@@ -201,6 +203,7 @@ dl_ifft4r_fc32_aes3_:
 	xor     a6, a6, a7
 
 	srli    a7, a6, 1     # log4N = dl_power_of_two(N) >> 1;
+	beqz    a7, .Lifft4r_done
 
 	addi.n  a6, a6, -1
 	ssr 		a6
@@ -285,4 +288,5 @@ dl_ifft4r_fc32_aes3_:
 	addi.n  a7, a7, -1    # log4N--
 	bnez    a7, .ifft_stage    # if log4N > 0
 
+.Lifft4r_done:
 	retw
