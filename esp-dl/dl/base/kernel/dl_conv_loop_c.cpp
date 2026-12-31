@@ -2,6 +2,9 @@
 
 #if !(CONFIG_PIE_V1_BOOST || CONFIG_PIE_V2_BOOST)
 #include "dl_conv_c.hpp"
+#if CONFIG_IDF_TARGET_ESP32C3
+#include "esp_memory_utils.h"
+#endif
 
 namespace dl {
 namespace base {
@@ -194,10 +197,49 @@ void conv_loop_c_rect(void *args_ptr, conv_c_mac_fn_t mac_body)
         args, mac_body, feat_bytes, args.input_element, args.output_element, args.output_height, args.output_width);
 }
 
+// Output channels per tile, or 0 when tiling cannot help. Without tiling every group of 4 pixels streams all the
+// weights, so weights in flash that exceed the cache are fetched again for each group.
+static inline int conv_c_1x1_tile_channels(const ConvArgs &args)
+{
+#if CONFIG_IDF_TARGET_ESP32C3
+    constexpr int filter_bytes = 16 * 1024 / 2; // half of the cache, which also holds the code
+    constexpr int lanes = 12;                   // common multiple of the 2, 3 and 4 channel steps of the kernels
+    const int bytes_per_out = args.input_channel * conv_filter_bytes(args.quant_type);
+    if (args.output_height * args.output_width <= 4 || bytes_per_out <= 0 ||
+        args.output_channel * bytes_per_out < 2 * filter_bytes || esp_ptr_internal(args.filter_element)) {
+        return 0;
+    }
+    return std::max(filter_bytes / bytes_per_out / lanes, 1) * lanes;
+#else
+    return 0;
+#endif
+}
+
 void conv_loop_c_1x1(void *args_ptr, conv_px4_fn_t Px4Fn, conv_px1_fn_t Px1Fn)
 {
     ConvArgs &args = *static_cast<ConvArgs *>(args_ptr);
     if (!conv_crop_1x1_pad(args)) {
+        return;
+    }
+    const int channel_tile = conv_c_1x1_tile_channels(args);
+    if (channel_tile > 0) {
+        const int feat_bytes = conv_feature_bytes(args.quant_type);
+        const int filt_bytes = conv_filter_bytes(args.quant_type);
+        const int bias_bytes = (feat_bytes == 1) ? sizeof(int32_t) : sizeof(int64_t);
+        const bool per_channel = args.mac_shift == INT_MIN && args.mac_shift_ptr;
+        ConvArgs tile = args;
+        for (int channel = 0; channel < args.output_channel; channel += channel_tile) {
+            tile.output_channel = std::min<int>(channel_tile, args.output_channel - channel);
+            tile.filter_element = conv_ptr_add(args.filter_element, channel * args.input_channel, filt_bytes);
+            tile.output_element = conv_ptr_add(args.output_element, channel, feat_bytes);
+            if (args.bias_element) {
+                tile.bias_element = conv_ptr_add(args.bias_element, channel, bias_bytes);
+            }
+            if (per_channel) {
+                tile.mac_shift_ptr = conv_ptr_add(args.mac_shift_ptr, channel, sizeof(int16_t)); // always int16 here
+            }
+            conv_c_1x1_run(tile, Px4Fn, Px1Fn);
+        }
         return;
     }
     conv_c_1x1_run(args, Px4Fn, Px1Fn);
