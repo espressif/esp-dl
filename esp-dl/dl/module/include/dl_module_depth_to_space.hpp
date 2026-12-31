@@ -50,7 +50,7 @@ private:
     {
         int output_channels = channels / (block_size * block_size);
         int h_offset = width * block_size * output_channels;
-        int block_2d = block_size * block_size;
+        int block_out_c = block_size * output_channels;
 
         for (int b = 0; b < batch_size; ++b) {
             int b_offset = b * height * width * channels;
@@ -59,9 +59,9 @@ private:
                 for (int w = 0; w < width; ++w) {
                     int new_w = w * block_size;
                     for (int c = 0; c < channels; ++c) {
-                        int out_c = c % block_size;
-                        int h_idx = new_h + c / block_2d;
-                        int w_idx = new_w + (c % block_2d) / block_size;
+                        int out_c = c % output_channels;
+                        int h_idx = new_h + c / block_out_c;
+                        int w_idx = new_w + (c / output_channels) % block_size;
                         int idx = b_offset + h_idx * h_offset + w_idx * output_channels + out_c;
                         output[idx] = *input++;
                     }
